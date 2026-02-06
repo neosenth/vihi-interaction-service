@@ -123,7 +123,7 @@ func Load() (*Config, error) {
 		},
 		Kafka: KafkaConfig{
 			Brokers:      getEnvSlice("KAFKA_BROKERS", []string{"localhost:9092"}),
-			TopicEvents:  getEnv("KAFKA_TOPIC_EVENTS", "interaction.events"),
+			TopicEvents:  getEnv("KAFKA_TOPIC_EVENTS", "vihi.interaction.engagement.events.v1"),
 			WriteTimeout: getEnvDuration("KAFKA_WRITE_TIMEOUT", 10*time.Second),
 			RequiredAcks: getEnvInt("KAFKA_REQUIRED_ACKS", -1),
 		},
