@@ -1,0 +1,120 @@
+package handler
+
+import (
+	"context"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+
+	"vihi-interaction-service/internal/service"
+	"vihi-interaction-service/pkg/errutil"
+
+	interactionv1 "git.xsenth.com/neosenth/vihi-gen-go/interaction/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
+)
+
+// InternalInteractionServiceHandler implements the InternalInteractionService RPC handlers.
+type InternalInteractionServiceHandler struct {
+	svc *service.InteractionService
+}
+
+// NewInternalInteractionServiceHandler creates a new internal interaction service handler.
+func NewInternalInteractionServiceHandler(svc *service.InteractionService) *InternalInteractionServiceHandler {
+	return &InternalInteractionServiceHandler{svc: svc}
+}
+
+// Ensure we implement the interface.
+var _ interactionv1connect.InternalInteractionServiceHandler = (*InternalInteractionServiceHandler)(nil)
+
+// GetUserEngagementProfile returns the engagement profile for a user (internal only).
+// User ID comes from the request.
+func (h *InternalInteractionServiceHandler) GetUserEngagementProfile(
+	ctx context.Context,
+	req *connect.Request[interactionv1.GetUserEngagementProfileRequest],
+) (*connect.Response[interactionv1.GetUserEngagementProfileResponse], error) {
+	if req.Msg.GetUserId() == "" {
+		return nil, errutil.NewInvalidArgumentError("user_id is required")
+	}
+
+	userID, err := uuid.Parse(req.Msg.GetUserId())
+	if err != nil {
+		return nil, errutil.NewInvalidArgumentError("invalid user_id")
+	}
+
+	profile, err := h.svc.GetUserEngagementProfile(ctx, userID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	if profile == nil {
+		return connect.NewResponse(&interactionv1.GetUserEngagementProfileResponse{}), nil
+	}
+
+	contentPrefs := make([]*interactionv1.ContentPreference, len(profile.ContentPreferences))
+	for i, p := range profile.ContentPreferences {
+		contentPrefs[i] = &interactionv1.ContentPreference{
+			Category:      p.Category,
+			AffinityScore: p.AffinityScore,
+		}
+	}
+
+	return connect.NewResponse(&interactionv1.GetUserEngagementProfileResponse{
+		ContentPreferences:        contentPrefs,
+		PreferredHashtags:         profile.PreferredHashtags,
+		PreferredSounds:          profile.PreferredSounds,
+		PreferredCreators:        profile.PreferredCreators,
+		AvgWatchTimeSeconds:       profile.AvgWatchTimeSeconds,
+		AvgSessionDurationMinutes: profile.AvgSessionDurationMinutes,
+		AvgVideosPerSession:       profile.AvgVideosPerSession,
+		LikeRate:                  profile.LikeRate,
+		CommentRate:               profile.CommentRate,
+		ShareRate:                 profile.ShareRate,
+		TotalWatchTimeMs:          profile.TotalWatchTimeMs,
+		TotalVideosWatched:        profile.TotalVideosWatched,
+		TotalLikes:                profile.TotalLikes,
+		TotalComments:             profile.TotalComments,
+		TotalShares:               profile.TotalShares,
+	}), nil
+}
+
+// BatchGetVideoInteractionStates returns interaction states for multiple videos (internal only).
+// Target user ID is passed via X-Target-User-ID header by the calling service (e.g. search-service).
+// We use X-Target-User-ID to avoid conflicting with gateway auth header X-User-ID.
+func (h *InternalInteractionServiceHandler) BatchGetVideoInteractionStates(
+	ctx context.Context,
+	req *connect.Request[interactionv1.BatchGetVideoInteractionStatesRequest],
+) (*connect.Response[interactionv1.BatchGetVideoInteractionStatesResponse], error) {
+	userIDStr := req.Header().Get("X-Target-User-ID")
+	if userIDStr == "" {
+		return nil, errutil.NewInvalidArgumentError("X-Target-User-ID header is required for internal BatchGetVideoInteractionStates")
+	}
+
+	userID, err := uuid.Parse(userIDStr)
+	if err != nil {
+		return nil, errutil.NewInvalidArgumentError("invalid X-Target-User-ID")
+	}
+
+	videoIDs := make([]uuid.UUID, 0, len(req.Msg.GetVideoIds()))
+	for _, id := range req.Msg.GetVideoIds() {
+		if parsed, err := uuid.Parse(id); err == nil {
+			videoIDs = append(videoIDs, parsed)
+		}
+	}
+
+	states, err := h.svc.BatchGetVideoInteractionStates(ctx, userID, videoIDs)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	protoStates := make(map[string]*interactionv1.VideoInteractionState)
+	for videoID, state := range states {
+		protoStates[videoID.String()] = &interactionv1.VideoInteractionState{
+			IsLiked:      state.IsLiked,
+			IsBookmarked: state.IsBookmarked,
+		}
+	}
+
+	return connect.NewResponse(&interactionv1.BatchGetVideoInteractionStatesResponse{
+		States: protoStates,
+	}), nil
+}

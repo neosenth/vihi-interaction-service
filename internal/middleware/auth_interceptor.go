@@ -1,0 +1,101 @@
+package middleware
+
+import (
+	"context"
+	"errors"
+
+	"connectrpc.com/connect"
+
+	"vihi-interaction-service/internal/config"
+)
+
+// contextKey is used for storing values in context
+type contextKey string
+
+const (
+	// UserIDContextKey is the key for storing user ID in context
+	UserIDContextKey contextKey = "user_id"
+)
+
+// Headers for service-to-service communication
+const (
+	HeaderServiceName = "X-Service-Name" // Name of the calling service
+)
+
+// NewAuthInterceptor creates an auth interceptor that extracts user ID from headers
+// and validates internal endpoints for service-to-service calls
+func NewAuthInterceptor(cfg *config.Config) connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			procedure := req.Spec().Procedure
+
+			// Check if this is a public endpoint
+			if IsPublicEndpoint(procedure) {
+				// Public endpoint - allow through without auth
+				return next(ctx, req)
+			}
+
+			// Check if this is an internal-only endpoint (service-to-service only)
+			if cfg.Service.InternalEndpoints[procedure] {
+				// Internal endpoint - validate service header
+				serviceName := req.Header().Get(HeaderServiceName)
+				if serviceName == "" {
+					return nil, connect.NewError(
+						connect.CodePermissionDenied,
+						errors.New("internal endpoint - service header required"),
+					)
+				}
+
+				// Block if request has gateway auth headers (means it came via gateway routing)
+				// Gateway auth headers indicate the request was routed through the gateway
+				// Internal endpoints should only be accessible via direct service-to-service calls
+				userID := req.Header().Get("X-User-ID")
+				authenticated := req.Header().Get("X-Authenticated")
+				if userID != "" || authenticated != "" {
+					return nil, connect.NewError(
+						connect.CodePermissionDenied,
+						errors.New("internal endpoint - cannot be accessed via gateway"),
+					)
+				}
+
+				// Internal endpoint - skip user authentication
+				// Service-to-service calls don't need user context
+				return next(ctx, req)
+			}
+
+			// All other endpoints require user authentication via gateway
+			// Extract user ID from header (set by API gateway after JWT validation)
+			// The gateway validates the JWT token and passes the user ID in X-User-ID header
+			userID := req.Header().Get("X-User-ID")
+
+			// Store in context if present
+			if userID != "" {
+				ctx = context.WithValue(ctx, UserIDContextKey, userID)
+			}
+
+			return next(ctx, req)
+		}
+	}
+}
+
+// GetUserIDFromContext retrieves the user ID from context
+func GetUserIDFromContext(ctx context.Context) string {
+	if userID, ok := ctx.Value(UserIDContextKey).(string); ok {
+		return userID
+	}
+	return ""
+}
+
+// PublicEndpoints lists endpoints that don't require authentication
+var PublicEndpoints = map[string]bool{
+	"/interaction.v1.InteractionService/GetVideoComments":        true,
+	"/interaction.v1.InteractionService/GetCommentReplies":       true,
+	"/interaction.v1.InteractionService/GetVideoShares":          true,
+	"/interaction.v1.InteractionService/GetVideoEngagementStats": true,
+}
+
+// IsPublicEndpoint checks if an endpoint is public
+func IsPublicEndpoint(procedure string) bool {
+	return PublicEndpoints[procedure]
+}
+

@@ -1,0 +1,131 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+
+	"vihi-interaction-service/internal/models"
+)
+
+// ShareRepository handles share database operations
+type ShareRepository struct {
+	db *sqlx.DB
+}
+
+// NewShareRepository creates a new share repository
+func NewShareRepository(db *sqlx.DB) *ShareRepository {
+	return &ShareRepository{db: db}
+}
+
+// Create inserts a new share record
+func (r *ShareRepository) Create(ctx context.Context, share *models.VideoShare) error {
+	if share.ID == uuid.Nil {
+		share.ID = uuid.New()
+	}
+	share.CreatedAt = time.Now()
+
+	query := `
+		INSERT INTO video_shares (id, user_id, video_id, platform, recipient_user_id, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)
+	`
+
+	_, err := r.db.ExecContext(ctx, query,
+		share.ID, share.UserID, share.VideoID, share.Platform, share.RecipientUserID, share.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create share: %w", err)
+	}
+
+	return nil
+}
+
+// GetVideoShareCount returns the total share count for a video
+func (r *ShareRepository) GetVideoShareCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
+	query := `SELECT COUNT(*) FROM video_shares WHERE video_id = $1`
+
+	var count int64
+	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+		return 0, fmt.Errorf("failed to get share count: %w", err)
+	}
+
+	return count, nil
+}
+
+// GetVideoShareStats returns share statistics with platform breakdown
+func (r *ShareRepository) GetVideoShareStats(ctx context.Context, videoID uuid.UUID) (*models.ShareStats, error) {
+	// Get total count
+	totalQuery := `SELECT COUNT(*) FROM video_shares WHERE video_id = $1`
+	var total int64
+	if err := r.db.GetContext(ctx, &total, totalQuery, videoID); err != nil {
+		return nil, fmt.Errorf("failed to get total share count: %w", err)
+	}
+
+	// Get platform breakdown
+	breakdownQuery := `
+		SELECT platform, COUNT(*) as count 
+		FROM video_shares 
+		WHERE video_id = $1 
+		GROUP BY platform
+	`
+
+	type platformCount struct {
+		Platform string `db:"platform"`
+		Count    int64  `db:"count"`
+	}
+
+	var breakdown []platformCount
+	if err := r.db.SelectContext(ctx, &breakdown, breakdownQuery, videoID); err != nil {
+		return nil, fmt.Errorf("failed to get platform breakdown: %w", err)
+	}
+
+	platformMap := make(map[string]int64)
+	for _, pc := range breakdown {
+		platformMap[pc.Platform] = pc.Count
+	}
+
+	return &models.ShareStats{
+		TotalShares:       total,
+		PlatformBreakdown: platformMap,
+	}, nil
+}
+
+// GetUserShareHistory returns a user's recent shares
+func (r *ShareRepository) GetUserShareHistory(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*models.VideoShare, error) {
+	query := `
+		SELECT id, user_id, video_id, platform, recipient_user_id, created_at
+		FROM video_shares 
+		WHERE user_id = $1 
+		ORDER BY created_at DESC 
+		LIMIT $2 OFFSET $3
+	`
+
+	var shares []*models.VideoShare
+	if err := r.db.SelectContext(ctx, &shares, query, userID, limit, offset); err != nil {
+		return nil, fmt.Errorf("failed to get user shares: %w", err)
+	}
+
+	return shares, nil
+}
+
+// GetRecentVideoShares returns recent shares for a video
+func (r *ShareRepository) GetRecentVideoShares(ctx context.Context, videoID uuid.UUID, limit int) ([]*models.VideoShare, error) {
+	query := `
+		SELECT id, user_id, video_id, platform, recipient_user_id, created_at
+		FROM video_shares 
+		WHERE video_id = $1 
+		ORDER BY created_at DESC 
+		LIMIT $2
+	`
+
+	var shares []*models.VideoShare
+	if err := r.db.SelectContext(ctx, &shares, query, videoID, limit); err != nil {
+		return nil, fmt.Errorf("failed to get video shares: %w", err)
+	}
+
+	return shares, nil
+}
+

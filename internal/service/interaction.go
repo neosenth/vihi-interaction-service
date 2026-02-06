@@ -1,0 +1,579 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+
+	"vihi-interaction-service/internal/models"
+	"vihi-interaction-service/internal/repository"
+	"vihi-interaction-service/pkg/errutil"
+	"vihi-interaction-service/pkg/kafka"
+)
+
+// Config holds service configuration
+type Config struct {
+	MaxCommentLength  int
+	ViewSessionWindow time.Duration
+	DefaultPageSize   int
+	MaxPageSize       int
+	RedisKeyPrefix    string
+}
+
+// DefaultConfig returns default configuration
+func DefaultConfig() Config {
+	return Config{
+		MaxCommentLength:  1000,
+		ViewSessionWindow: 30 * time.Minute,
+		DefaultPageSize:   20,
+		MaxPageSize:       100,
+	}
+}
+
+// InteractionService handles all interaction business logic
+type InteractionService struct {
+	config         Config
+	redis          *redis.Client
+	kafkaPublisher *kafka.Publisher
+
+	likeRepo     *repository.LikeRepository
+	commentRepo  *repository.CommentRepository
+	shareRepo    *repository.ShareRepository
+	bookmarkRepo *repository.BookmarkRepository
+	viewRepo     *repository.ViewRepository
+	eventRepo    *repository.EventRepository
+	reportRepo   *repository.ReportRepository
+	statsRepo    *repository.StatsRepository
+}
+
+// NewInteractionService creates a new interaction service
+func NewInteractionService(
+	config Config,
+	redis *redis.Client,
+	kafkaPublisher *kafka.Publisher,
+	likeRepo *repository.LikeRepository,
+	commentRepo *repository.CommentRepository,
+	shareRepo *repository.ShareRepository,
+	bookmarkRepo *repository.BookmarkRepository,
+	viewRepo *repository.ViewRepository,
+	eventRepo *repository.EventRepository,
+	reportRepo *repository.ReportRepository,
+	statsRepo *repository.StatsRepository,
+) *InteractionService {
+	return &InteractionService{
+		config:         config,
+		redis:          redis,
+		kafkaPublisher: kafkaPublisher,
+		likeRepo:       likeRepo,
+		commentRepo:    commentRepo,
+		shareRepo:      shareRepo,
+		bookmarkRepo:   bookmarkRepo,
+		viewRepo:       viewRepo,
+		eventRepo:      eventRepo,
+		reportRepo:     reportRepo,
+		statsRepo:      statsRepo,
+	}
+}
+
+// ==================== LIKE OPERATIONS ====================
+
+// LikeVideo likes a video (toggle behavior)
+func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid.UUID) (bool, int64, error) {
+	// Check if already liked
+	isLiked, err := s.likeRepo.IsVideoLiked(ctx, userID, videoID)
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to check like status: %w", err)
+	}
+
+	var newIsLiked bool
+	if isLiked {
+		// Unlike
+		if err := s.likeRepo.DeleteVideoLike(ctx, userID, videoID); err != nil {
+			return false, 0, fmt.Errorf("failed to unlike video: %w", err)
+		}
+		newIsLiked = false
+	} else {
+		// Like
+		if _, err := s.likeRepo.CreateVideoLike(ctx, userID, videoID); err != nil {
+			return false, 0, fmt.Errorf("failed to like video: %w", err)
+		}
+		newIsLiked = true
+	}
+
+	// Get updated count
+	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
+
+	// Publish event (if Kafka is configured)
+	if s.kafkaPublisher != nil {
+		go func() {
+			event := kafka.LikeEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeLikeCreated,
+					UserID:    userID.String(),
+					VideoID:   videoID.String(),
+				},
+				IsLiked:   newIsLiked,
+				LikeCount: count,
+			}
+			if !newIsLiked {
+				event.EventType = kafka.EventTypeLikeDeleted
+			}
+			if err := s.kafkaPublisher.PublishLikeEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish like event", "error", err)
+			}
+		}()
+	}
+
+	return newIsLiked, count, nil
+}
+
+// UnlikeVideo explicitly unlikes a video
+func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uuid.UUID) (int64, error) {
+	if err := s.likeRepo.DeleteVideoLike(ctx, userID, videoID); err != nil {
+		return 0, fmt.Errorf("failed to unlike video: %w", err)
+	}
+
+	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
+
+	// Publish event (if Kafka is configured)
+	if s.kafkaPublisher != nil {
+		go func() {
+			event := kafka.LikeEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeLikeDeleted,
+					UserID:    userID.String(),
+					VideoID:   videoID.String(),
+				},
+				IsLiked:   false,
+				LikeCount: count,
+			}
+			if err := s.kafkaPublisher.PublishLikeEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish unlike event", "error", err)
+			}
+		}()
+	}
+
+	return count, nil
+}
+
+// IsVideoLiked checks if a user has liked a video
+func (s *InteractionService) IsVideoLiked(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
+	return s.likeRepo.IsVideoLiked(ctx, userID, videoID)
+}
+
+// GetVideoLikers returns users who liked a video
+func (s *InteractionService) GetVideoLikers(ctx context.Context, videoID uuid.UUID, limit, offset int) ([]uuid.UUID, int64, error) {
+	limit, offset = s.normalizePagination(limit, offset)
+	return s.likeRepo.GetVideoLikers(ctx, videoID, limit, offset)
+}
+
+// GetUserLikes returns videos liked by a user
+func (s *InteractionService) GetUserLikes(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.LikedVideo, int64, error) {
+	limit, offset = s.normalizePagination(limit, offset)
+	return s.likeRepo.GetUserLikedVideos(ctx, userID, limit, offset)
+}
+
+// ==================== COMMENT OPERATIONS ====================
+
+// CreateComment creates a new comment
+func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID uuid.UUID, content string, parentID *uuid.UUID) (*models.Comment, error) {
+	// Validate content
+	if err := ValidateCommentContent(content, s.config.MaxCommentLength); err != nil {
+		return nil, err
+	}
+
+	// Sanitize content
+	content = SanitizeCommentContent(content)
+
+	// If this is a reply, verify parent exists
+	if parentID != nil {
+		parent, err := s.commentRepo.GetByID(ctx, *parentID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to verify parent comment: %w", err)
+		}
+		if parent == nil || parent.IsDeleted {
+			return nil, errutil.ErrCommentNotFound
+		}
+	}
+
+	comment := &models.Comment{
+		VideoID:  videoID,
+		UserID:   userID,
+		ParentID: parentID,
+		Content:  content,
+	}
+
+	if err := s.commentRepo.Create(ctx, comment); err != nil {
+		return nil, fmt.Errorf("failed to create comment: %w", err)
+	}
+
+	// Get comment count for event
+	count, _ := s.commentRepo.GetVideoCommentCount(ctx, videoID)
+
+	// Publish event (if Kafka is configured)
+	if s.kafkaPublisher != nil {
+		go func() {
+			event := kafka.CommentEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeCommentCreated,
+					UserID:    userID.String(),
+					VideoID:   videoID.String(),
+				},
+				CommentID:    comment.ID.String(),
+				Content:      content,
+				CommentCount: count,
+			}
+			if parentID != nil {
+				event.ParentID = parentID.String()
+			}
+			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish comment event", "error", err)
+			}
+		}()
+	}
+
+	return comment, nil
+}
+
+// UpdateComment updates a comment
+func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentID uuid.UUID, content string) (*models.Comment, error) {
+	// Get comment
+	comment, err := s.commentRepo.GetByID(ctx, commentID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get comment: %w", err)
+	}
+	if comment == nil {
+		return nil, errutil.ErrCommentNotFound
+	}
+
+	// Verify ownership
+	if comment.UserID != userID {
+		return nil, errutil.ErrNotOwner
+	}
+
+	// Check if deleted
+	if comment.IsDeleted {
+		return nil, errutil.ErrCommentDeleted
+	}
+
+	// Validate content
+	if err := ValidateCommentContent(content, s.config.MaxCommentLength); err != nil {
+		return nil, err
+	}
+
+	// Sanitize and update
+	content = SanitizeCommentContent(content)
+	if err := s.commentRepo.Update(ctx, commentID, content); err != nil {
+		return nil, fmt.Errorf("failed to update comment: %w", err)
+	}
+
+	comment.Content = content
+
+	// Publish event (if Kafka is configured)
+	if s.kafkaPublisher != nil {
+		go func() {
+			event := kafka.CommentEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeCommentUpdated,
+					UserID:    userID.String(),
+					VideoID:   comment.VideoID.String(),
+				},
+				CommentID: commentID.String(),
+			}
+			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish comment update event", "error", err)
+			}
+		}()
+	}
+
+	return comment, nil
+}
+
+// DeleteComment deletes a comment
+func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error {
+	// Get comment
+	comment, err := s.commentRepo.GetByID(ctx, commentID)
+	if err != nil {
+		return fmt.Errorf("failed to get comment: %w", err)
+	}
+	if comment == nil {
+		return errutil.ErrCommentNotFound
+	}
+
+	// Verify ownership
+	if comment.UserID != userID {
+		return errutil.ErrNotOwner
+	}
+
+	// Delete
+	if err := s.commentRepo.Delete(ctx, commentID); err != nil {
+		return fmt.Errorf("failed to delete comment: %w", err)
+	}
+
+	// Get updated count
+	count, _ := s.commentRepo.GetVideoCommentCount(ctx, comment.VideoID)
+
+	// Publish event (if Kafka is configured)
+	if s.kafkaPublisher != nil {
+		go func() {
+			event := kafka.CommentEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeCommentDeleted,
+					UserID:    userID.String(),
+					VideoID:   comment.VideoID.String(),
+				},
+				CommentID:    commentID.String(),
+				CommentCount: count,
+			}
+			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish comment delete event", "error", err)
+			}
+		}()
+	}
+
+	return nil
+}
+
+// GetVideoComments returns comments for a video
+func (s *InteractionService) GetVideoComments(ctx context.Context, videoID uuid.UUID, sortBy string, limit, offset int) ([]*models.Comment, int64, error) {
+	limit, offset = s.normalizePagination(limit, offset)
+	sort := models.ValidateCommentSortBy(sortBy)
+	return s.commentRepo.GetVideoComments(ctx, videoID, sort, limit, offset)
+}
+
+// GetCommentReplies returns replies to a comment
+func (s *InteractionService) GetCommentReplies(ctx context.Context, commentID uuid.UUID, limit, offset int) ([]*models.Comment, int64, error) {
+	limit, offset = s.normalizePagination(limit, offset)
+	return s.commentRepo.GetCommentReplies(ctx, commentID, limit, offset)
+}
+
+// LikeComment likes a comment (toggle behavior)
+func (s *InteractionService) LikeComment(ctx context.Context, userID, commentID uuid.UUID) (bool, int64, error) {
+	// Check if already liked
+	isLiked, err := s.likeRepo.IsCommentLiked(ctx, userID, commentID)
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to check like status: %w", err)
+	}
+
+	if isLiked {
+		// Unlike
+		if err := s.likeRepo.DeleteCommentLike(ctx, userID, commentID); err != nil {
+			return false, 0, fmt.Errorf("failed to unlike comment: %w", err)
+		}
+	} else {
+		// Like
+		if _, err := s.likeRepo.CreateCommentLike(ctx, userID, commentID); err != nil {
+			return false, 0, fmt.Errorf("failed to like comment: %w", err)
+		}
+	}
+
+	// Get updated count
+	count, _ := s.commentRepo.GetCommentLikeCount(ctx, commentID)
+
+	return !isLiked, count, nil
+}
+
+// UnlikeComment unlikes a comment
+func (s *InteractionService) UnlikeComment(ctx context.Context, userID, commentID uuid.UUID) (int64, error) {
+	if err := s.likeRepo.DeleteCommentLike(ctx, userID, commentID); err != nil {
+		return 0, fmt.Errorf("failed to unlike comment: %w", err)
+	}
+
+	count, _ := s.commentRepo.GetCommentLikeCount(ctx, commentID)
+	return count, nil
+}
+
+// ==================== SHARE OPERATIONS ====================
+
+// ShareVideo records a share
+func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uuid.UUID, platform string, recipientUserID *uuid.UUID) (int64, error) {
+	// Validate platform
+	if err := ValidateSharePlatform(platform); err != nil {
+		return 0, err
+	}
+
+	share := &models.VideoShare{
+		UserID:          userID,
+		VideoID:         videoID,
+		Platform:        platform,
+		RecipientUserID: recipientUserID,
+	}
+
+	if err := s.shareRepo.Create(ctx, share); err != nil {
+		return 0, fmt.Errorf("failed to create share: %w", err)
+	}
+
+	count, _ := s.shareRepo.GetVideoShareCount(ctx, videoID)
+
+	// Publish event (if Kafka is configured)
+	if s.kafkaPublisher != nil {
+		go func() {
+			event := kafka.ShareEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeShareCreated,
+					UserID:    userID.String(),
+					VideoID:   videoID.String(),
+				},
+				Platform:   platform,
+				ShareCount: count,
+			}
+			if recipientUserID != nil {
+				event.RecipientID = recipientUserID.String()
+			}
+			if err := s.kafkaPublisher.PublishShareEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish share event", "error", err)
+			}
+		}()
+	}
+
+	return count, nil
+}
+
+// GetVideoShares returns share statistics for a video
+func (s *InteractionService) GetVideoShares(ctx context.Context, videoID uuid.UUID) (*models.ShareStats, error) {
+	return s.shareRepo.GetVideoShareStats(ctx, videoID)
+}
+
+// ==================== BOOKMARK OPERATIONS ====================
+
+// BookmarkVideo bookmarks a video (toggle behavior)
+func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID uuid.UUID, collectionID *uuid.UUID) (bool, int64, error) {
+	// Check if already bookmarked
+	isBookmarked, err := s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to check bookmark status: %w", err)
+	}
+
+	var newIsBookmarked bool
+	if isBookmarked {
+		// Remove bookmark
+		if err := s.bookmarkRepo.Delete(ctx, userID, videoID); err != nil {
+			return false, 0, fmt.Errorf("failed to remove bookmark: %w", err)
+		}
+		newIsBookmarked = false
+	} else {
+		// Add bookmark
+		bookmark := &models.Bookmark{
+			UserID:       userID,
+			VideoID:      videoID,
+			CollectionID: collectionID,
+		}
+		if err := s.bookmarkRepo.Create(ctx, bookmark); err != nil {
+			return false, 0, fmt.Errorf("failed to create bookmark: %w", err)
+		}
+		newIsBookmarked = true
+	}
+
+	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+	return newIsBookmarked, count, nil
+}
+
+// RemoveBookmark removes a bookmark
+func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID uuid.UUID) (int64, error) {
+	if err := s.bookmarkRepo.Delete(ctx, userID, videoID); err != nil {
+		return 0, fmt.Errorf("failed to remove bookmark: %w", err)
+	}
+
+	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+	return count, nil
+}
+
+// IsVideoBookmarked checks if a video is bookmarked
+func (s *InteractionService) IsVideoBookmarked(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
+	return s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
+}
+
+// GetUserBookmarks returns user's bookmarked videos
+func (s *InteractionService) GetUserBookmarks(ctx context.Context, userID uuid.UUID, collectionID *uuid.UUID, limit, offset int) ([]models.BookmarkedVideo, int64, error) {
+	limit, offset = s.normalizePagination(limit, offset)
+	return s.bookmarkRepo.GetUserBookmarks(ctx, userID, collectionID, limit, offset)
+}
+
+// ==================== REPORT OPERATIONS ====================
+
+// ReportVideo reports a video
+func (s *InteractionService) ReportVideo(ctx context.Context, userID, videoID uuid.UUID, reason string, details string) (string, error) {
+	if err := ValidateReportReason(reason); err != nil {
+		return "", err
+	}
+
+	details = ValidateReportDetails(details)
+
+	// Check if already reported
+	alreadyReported, _ := s.reportRepo.HasUserReported(ctx, userID, string(models.ContentTypeVideo), videoID)
+	if alreadyReported {
+		return "", errutil.ErrAlreadyReported
+	}
+
+	var detailsPtr *string
+	if details != "" {
+		detailsPtr = &details
+	}
+
+	report := &models.Report{
+		ReporterUserID: userID,
+		ContentType:    string(models.ContentTypeVideo),
+		ContentID:      videoID,
+		Reason:         reason,
+		Details:        detailsPtr,
+	}
+
+	if err := s.reportRepo.Create(ctx, report); err != nil {
+		return "", fmt.Errorf("failed to create report: %w", err)
+	}
+
+	return report.ID.String(), nil
+}
+
+// ReportComment reports a comment
+func (s *InteractionService) ReportComment(ctx context.Context, userID, commentID uuid.UUID, reason string, details string) (string, error) {
+	if err := ValidateReportReason(reason); err != nil {
+		return "", err
+	}
+
+	details = ValidateReportDetails(details)
+
+	// Check if already reported
+	alreadyReported, _ := s.reportRepo.HasUserReported(ctx, userID, string(models.ContentTypeComment), commentID)
+	if alreadyReported {
+		return "", errutil.ErrAlreadyReported
+	}
+
+	var detailsPtr *string
+	if details != "" {
+		detailsPtr = &details
+	}
+
+	report := &models.Report{
+		ReporterUserID: userID,
+		ContentType:    string(models.ContentTypeComment),
+		ContentID:      commentID,
+		Reason:         reason,
+		Details:        detailsPtr,
+	}
+
+	if err := s.reportRepo.Create(ctx, report); err != nil {
+		return "", fmt.Errorf("failed to create report: %w", err)
+	}
+
+	return report.ID.String(), nil
+}
+
+// ==================== HELPER METHODS ====================
+
+func (s *InteractionService) normalizePagination(limit, offset int) (int, int) {
+	if limit <= 0 {
+		limit = s.config.DefaultPageSize
+	}
+	if limit > s.config.MaxPageSize {
+		limit = s.config.MaxPageSize
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return limit, offset
+}

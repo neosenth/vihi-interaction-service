@@ -1,0 +1,32 @@
+-- ============================================================================
+-- Interactions Service: Initial Schema Rollback
+-- ============================================================================
+-- This rollback script reverses all schema changes from the initial migration
+-- ============================================================================
+
+-- Drop triggers first
+DROP TRIGGER IF EXISTS trigger_update_comment_reply_count ON comments;
+DROP TRIGGER IF EXISTS trigger_update_comment_like_count ON comment_likes;
+
+-- Drop functions
+DROP FUNCTION IF EXISTS update_comment_reply_count();
+DROP FUNCTION IF EXISTS update_comment_like_count();
+
+-- Drop tables in reverse dependency order
+DROP TABLE IF EXISTS interaction_counters;
+DROP TABLE IF EXISTS user_engagement_profiles;
+DROP TABLE IF EXISTS video_engagement_stats;
+
+-- Drop partitions before dropping the parent table
+DROP TABLE IF EXISTS video_events_2026_03;
+DROP TABLE IF EXISTS video_events_2026_02;
+DROP TABLE IF EXISTS video_events_2026_01;
+DROP TABLE IF EXISTS video_events;
+
+DROP TABLE IF EXISTS video_views;
+DROP TABLE IF EXISTS reports;
+DROP TABLE IF EXISTS bookmarks;
+DROP TABLE IF EXISTS video_shares;
+DROP TABLE IF EXISTS comment_likes;
+DROP TABLE IF EXISTS comments;
+DROP TABLE IF EXISTS video_likes;

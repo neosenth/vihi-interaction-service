@@ -1,0 +1,224 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+
+	"vihi-interaction-service/internal/models"
+)
+
+// CommentRepository handles comment database operations
+type CommentRepository struct {
+	db *sqlx.DB
+}
+
+// NewCommentRepository creates a new comment repository
+func NewCommentRepository(db *sqlx.DB) *CommentRepository {
+	return &CommentRepository{db: db}
+}
+
+// Create inserts a new comment
+func (r *CommentRepository) Create(ctx context.Context, comment *models.Comment) error {
+	if comment.ID == uuid.Nil {
+		comment.ID = uuid.New()
+	}
+	now := time.Now()
+	comment.CreatedAt = now
+	comment.UpdatedAt = now
+
+	query := `
+		INSERT INTO comments (id, video_id, user_id, parent_id, content, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`
+
+	_, err := r.db.ExecContext(ctx, query,
+		comment.ID, comment.VideoID, comment.UserID, comment.ParentID,
+		comment.Content, comment.CreatedAt, comment.UpdatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create comment: %w", err)
+	}
+
+	return nil
+}
+
+// GetByID retrieves a comment by ID
+func (r *CommentRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Comment, error) {
+	query := `
+		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
+		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
+		FROM comments WHERE id = $1
+	`
+
+	var comment models.Comment
+	if err := r.db.GetContext(ctx, &comment, query, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get comment: %w", err)
+	}
+
+	return &comment, nil
+}
+
+// Update updates a comment's content
+func (r *CommentRepository) Update(ctx context.Context, id uuid.UUID, content string) error {
+	query := `UPDATE comments SET content = $2, updated_at = $3 WHERE id = $1 AND is_deleted = FALSE`
+	_, err := r.db.ExecContext(ctx, query, id, content, time.Now())
+	return err
+}
+
+// Delete soft-deletes a comment
+func (r *CommentRepository) Delete(ctx context.Context, id uuid.UUID) error {
+	now := time.Now()
+	query := `UPDATE comments SET is_deleted = TRUE, deleted_at = $2, updated_at = $2 WHERE id = $1`
+	_, err := r.db.ExecContext(ctx, query, id, now)
+	return err
+}
+
+// GetVideoComments retrieves top-level comments for a video
+func (r *CommentRepository) GetVideoComments(ctx context.Context, videoID uuid.UUID, sortBy models.CommentSortBy, limit, offset int) ([]*models.Comment, int64, error) {
+	// Get total count
+	countQuery := `SELECT COUNT(*) FROM comments WHERE video_id = $1 AND parent_id IS NULL AND is_deleted = FALSE`
+	var total int64
+	if err := r.db.GetContext(ctx, &total, countQuery, videoID); err != nil {
+		return nil, 0, fmt.Errorf("failed to count comments: %w", err)
+	}
+
+	// Determine ORDER BY clause
+	var orderBy string
+	switch sortBy {
+	case models.CommentSortByNewest:
+		orderBy = "created_at DESC"
+	case models.CommentSortByOldest:
+		orderBy = "created_at ASC"
+	case models.CommentSortByPopular:
+		orderBy = "like_count DESC, created_at DESC"
+	default:
+		orderBy = "like_count DESC, created_at DESC"
+	}
+
+	query := fmt.Sprintf(`
+		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
+		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
+		FROM comments 
+		WHERE video_id = $1 AND parent_id IS NULL AND is_deleted = FALSE
+		ORDER BY is_pinned DESC, %s
+		LIMIT $2 OFFSET $3
+	`, orderBy)
+
+	var comments []*models.Comment
+	if err := r.db.SelectContext(ctx, &comments, query, videoID, limit, offset); err != nil {
+		return nil, 0, fmt.Errorf("failed to get comments: %w", err)
+	}
+
+	return comments, total, nil
+}
+
+// GetCommentReplies retrieves replies to a comment
+func (r *CommentRepository) GetCommentReplies(ctx context.Context, commentID uuid.UUID, limit, offset int) ([]*models.Comment, int64, error) {
+	// Get total count
+	countQuery := `SELECT COUNT(*) FROM comments WHERE parent_id = $1 AND is_deleted = FALSE`
+	var total int64
+	if err := r.db.GetContext(ctx, &total, countQuery, commentID); err != nil {
+		return nil, 0, fmt.Errorf("failed to count replies: %w", err)
+	}
+
+	query := `
+		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
+		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
+		FROM comments 
+		WHERE parent_id = $1 AND is_deleted = FALSE
+		ORDER BY created_at ASC
+		LIMIT $2 OFFSET $3
+	`
+
+	var replies []*models.Comment
+	if err := r.db.SelectContext(ctx, &replies, query, commentID, limit, offset); err != nil {
+		return nil, 0, fmt.Errorf("failed to get replies: %w", err)
+	}
+
+	return replies, total, nil
+}
+
+// GetVideoCommentCount returns the comment count for a video
+func (r *CommentRepository) GetVideoCommentCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
+	query := `SELECT COUNT(*) FROM comments WHERE video_id = $1 AND is_deleted = FALSE`
+
+	var count int64
+	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+		return 0, fmt.Errorf("failed to get comment count: %w", err)
+	}
+
+	return count, nil
+}
+
+// GetCommentLikeCount returns the like count for a comment
+func (r *CommentRepository) GetCommentLikeCount(ctx context.Context, commentID uuid.UUID) (int64, error) {
+	query := `SELECT like_count FROM comments WHERE id = $1`
+
+	var count int64
+	if err := r.db.GetContext(ctx, &count, query, commentID); err != nil {
+		return 0, fmt.Errorf("failed to get comment like count: %w", err)
+	}
+
+	return count, nil
+}
+
+// SetPinned sets the pinned status of a comment
+func (r *CommentRepository) SetPinned(ctx context.Context, commentID uuid.UUID, isPinned bool) error {
+	query := `UPDATE comments SET is_pinned = $2, updated_at = $3 WHERE id = $1`
+	_, err := r.db.ExecContext(ctx, query, commentID, isPinned, time.Now())
+	return err
+}
+
+// SetCreatorLiked sets the creator liked status of a comment
+func (r *CommentRepository) SetCreatorLiked(ctx context.Context, commentID uuid.UUID, isLiked bool) error {
+	query := `UPDATE comments SET is_creator_liked = $2, updated_at = $3 WHERE id = $1`
+	_, err := r.db.ExecContext(ctx, query, commentID, isLiked, time.Now())
+	return err
+}
+
+// HasUserCommented checks if a user has commented on a video
+func (r *CommentRepository) HasUserCommented(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
+	query := `SELECT EXISTS(SELECT 1 FROM comments WHERE user_id = $1 AND video_id = $2 AND is_deleted = FALSE)`
+
+	var exists bool
+	if err := r.db.GetContext(ctx, &exists, query, userID, videoID); err != nil {
+		return false, fmt.Errorf("failed to check user comment: %w", err)
+	}
+
+	return exists, nil
+}
+
+// GetCommentsByIDs retrieves multiple comments by their IDs
+func (r *CommentRepository) GetCommentsByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Comment, error) {
+	if len(ids) == 0 {
+		return []*models.Comment{}, nil
+	}
+
+	query, args, err := sqlx.In(`
+		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
+		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
+		FROM comments WHERE id IN (?) AND is_deleted = FALSE
+	`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build query: %w", err)
+	}
+
+	query = r.db.Rebind(query)
+
+	var comments []*models.Comment
+	if err := r.db.SelectContext(ctx, &comments, query, args...); err != nil {
+		return nil, fmt.Errorf("failed to get comments: %w", err)
+	}
+
+	return comments, nil
+}
+

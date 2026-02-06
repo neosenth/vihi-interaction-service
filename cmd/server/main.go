@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"connectrpc.com/connect"
+	"connectrpc.com/grpcreflect"
+	"github.com/jmoiron/sqlx"
+	_ "github.com/lib/pq"
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/h2c"
+
+	"vihi-interaction-service/internal/config"
+	"vihi-interaction-service/internal/handler"
+	"vihi-interaction-service/internal/middleware"
+	"vihi-interaction-service/internal/repository"
+	"vihi-interaction-service/internal/service"
+	"vihi-interaction-service/pkg/kafka"
+
+	"git.xsenth.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
+)
+
+func main() {
+	// Initialize structured logger
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+	slog.SetDefault(logger)
+
+	// Load configuration
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("Failed to load configuration: %v", err)
+	}
+
+	logger.Info("Starting vihi-interaction-service",
+		"port", cfg.Server.Port,
+		"host", cfg.Server.Host,
+	)
+
+	// Initialize database connection
+	db, err := initDatabase(cfg)
+	if err != nil {
+		log.Fatalf("Failed to connect to database: %v", err)
+	}
+	defer db.Close()
+	logger.Info("Connected to database")
+
+	// Initialize Redis client
+	var redisClient *redis.Client
+	if cfg.Redis.Mode == "sentinel" {
+		// Sentinel mode
+		failoverOpts := &redis.FailoverOptions{
+			MasterName:    cfg.Redis.MasterName,
+			SentinelAddrs: cfg.Redis.SentinelAddrs,
+			Password:      cfg.Redis.Password,
+			DB:            cfg.Redis.DB,
+		}
+		if cfg.Redis.SentinelPassword != "" {
+			failoverOpts.SentinelPassword = cfg.Redis.SentinelPassword
+		}
+		redisClient = redis.NewFailoverClient(failoverOpts)
+		logger.Info("Initialized Redis client in sentinel mode",
+			"master", cfg.Redis.MasterName,
+			"sentinels", cfg.Redis.SentinelAddrs)
+	} else {
+		// Standalone mode
+		redisClient = redis.NewClient(&redis.Options{
+			Addr:     cfg.GetRedisAddr(),
+			Password: cfg.Redis.Password,
+			DB:       cfg.Redis.DB,
+		})
+		logger.Info("Initialized Redis client in standalone mode", "addr", cfg.GetRedisAddr())
+	}
+	defer redisClient.Close()
+
+	// Verify Redis connection
+	if err := redisClient.Ping(context.Background()).Err(); err != nil {
+		logger.Warn("Failed to connect to Redis, continuing without caching", "error", err)
+	} else {
+		logger.Info("Connected to Redis")
+	}
+
+	// Initialize Kafka publisher
+	kafkaPublisher, err := kafka.NewPublisher(kafka.PublisherConfig{
+		Brokers:      cfg.Kafka.Brokers,
+		TopicEvents:  cfg.Kafka.TopicEvents,
+		WriteTimeout: cfg.Kafka.WriteTimeout,
+		RequiredAcks: cfg.Kafka.RequiredAcks,
+	})
+	if err != nil {
+		log.Fatalf("Failed to initialize Kafka publisher: %v", err)
+	}
+	defer kafkaPublisher.Close()
+	logger.Info("Initialized Kafka publisher")
+
+	// Initialize repositories
+	likeRepo := repository.NewLikeRepository(db)
+	commentRepo := repository.NewCommentRepository(db)
+	shareRepo := repository.NewShareRepository(db)
+	bookmarkRepo := repository.NewBookmarkRepository(db)
+	viewRepo := repository.NewViewRepository(db)
+	eventRepo := repository.NewEventRepository(db)
+	reportRepo := repository.NewReportRepository(db)
+	statsRepo := repository.NewStatsRepository(db)
+
+	// Initialize service
+	interactionService := service.NewInteractionService(
+		service.Config{
+			MaxCommentLength:  cfg.Service.MaxCommentLength,
+			ViewSessionWindow: cfg.Service.ViewSessionWindow,
+			DefaultPageSize:   cfg.Service.DefaultPageSize,
+			MaxPageSize:       cfg.Service.MaxPageSize,
+			RedisKeyPrefix:    cfg.Redis.KeyPrefix,
+		},
+		redisClient,
+		kafkaPublisher,
+		likeRepo,
+		commentRepo,
+		shareRepo,
+		bookmarkRepo,
+		viewRepo,
+		eventRepo,
+		reportRepo,
+		statsRepo,
+	)
+
+	// Initialize handlers
+	interactionHandler := handler.NewInteractionServiceHandler(interactionService)
+	internalInteractionHandler := handler.NewInternalInteractionServiceHandler(interactionService)
+
+	// Create interceptors
+	interceptors := connect.WithInterceptors(
+		middleware.NewAuthInterceptor(cfg),
+	)
+
+	// Create HTTP mux
+	mux := http.NewServeMux()
+
+	// Register interaction service
+	path, h := interactionv1connect.NewInteractionServiceHandler(interactionHandler, interceptors)
+	mux.Handle(path, h)
+
+	// Register internal interaction service (service-to-service only)
+	internalPath, internalH := interactionv1connect.NewInternalInteractionServiceHandler(internalInteractionHandler, interceptors)
+	mux.Handle(internalPath, internalH)
+
+	// Register gRPC reflection if enabled
+	if cfg.Server.EnableReflection {
+		reflector := grpcreflect.NewStaticReflector(
+			interactionv1connect.InteractionServiceName,
+			interactionv1connect.InternalInteractionServiceName,
+		)
+		mux.Handle(grpcreflect.NewHandlerV1(reflector))
+		mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
+		logger.Info("gRPC reflection enabled")
+	}
+
+	// Health check endpoint
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("OK"))
+	})
+
+	// Ready check endpoint
+	mux.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+		// Check database connection
+		if err := db.Ping(); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("Database not ready"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("Ready"))
+	})
+
+	// Create HTTP server with h2c for HTTP/2 without TLS
+	server := &http.Server{
+		Addr:    cfg.GetServerAddr(),
+		Handler: h2c.NewHandler(mux, &http2.Server{}),
+	}
+
+	// Start server in goroutine
+	go func() {
+		logger.Info("Server listening", "addr", cfg.GetServerAddr())
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("Failed to start server: %v", err)
+		}
+	}()
+
+	// Wait for interrupt signal
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	logger.Info("Shutting down server...")
+
+	// Graceful shutdown
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
+	defer cancel()
+
+	if err := server.Shutdown(ctx); err != nil {
+		logger.Error("Server forced to shutdown", "error", err)
+	}
+
+	logger.Info("Server stopped")
+}
+
+func initDatabase(cfg *config.Config) (*sqlx.DB, error) {
+	db, err := sqlx.Connect("postgres", cfg.GetDatabaseURL())
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	}
+
+	// Configure connection pool
+	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
+	db.SetConnMaxLifetime(cfg.Database.ConnMaxLifetime)
+
+	// Verify connection
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("failed to ping database: %w", err)
+	}
+
+	return db, nil
+}
