@@ -43,6 +43,36 @@ func (r *StatsRepository) GetVideoEngagementStats(ctx context.Context, videoID u
 	return &stats, nil
 }
 
+// GetVideoEngagementStatsBatch returns engagement stats for multiple videos (for discovery/feed).
+func (r *StatsRepository) GetVideoEngagementStatsBatch(ctx context.Context, videoIDs []uuid.UUID) (map[uuid.UUID]*models.VideoEngagementStats, error) {
+	if len(videoIDs) == 0 {
+		return make(map[uuid.UUID]*models.VideoEngagementStats), nil
+	}
+	args := make([]interface{}, len(videoIDs))
+	for i, id := range videoIDs {
+		args[i] = id
+	}
+	query, args, err := sqlx.In(`
+		SELECT video_id, view_count, unique_viewers, total_watch_time_ms, avg_watch_percentage,
+		       completion_rate, replay_count, skip_count, like_count, comment_count,
+		       share_count, bookmark_count, engagement_rate, last_calculated_at, created_at, updated_at
+		FROM video_engagement_stats WHERE video_id IN (?)
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("build query: %w", err)
+	}
+	query = r.db.Rebind(query)
+	var rows []models.VideoEngagementStats
+	if err := r.db.SelectContext(ctx, &rows, query, args...); err != nil {
+		return nil, fmt.Errorf("failed to get video stats batch: %w", err)
+	}
+	out := make(map[uuid.UUID]*models.VideoEngagementStats, len(rows))
+	for i := range rows {
+		out[rows[i].VideoID] = &rows[i]
+	}
+	return out, nil
+}
+
 // UpsertVideoEngagementStats creates or updates engagement stats for a video
 func (r *StatsRepository) UpsertVideoEngagementStats(ctx context.Context, stats *models.VideoEngagementStats) error {
 	now := time.Now()

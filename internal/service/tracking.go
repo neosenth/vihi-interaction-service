@@ -478,6 +478,12 @@ func (s *InteractionService) GetVideoEngagementStats(ctx context.Context, videoI
 	return stats, nil
 }
 
+// BatchGetVideoEngagementStats returns engagement stats for multiple videos (for discovery).
+// Videos not in the stats table are omitted from the map; caller may treat missing as zero counts.
+func (s *InteractionService) BatchGetVideoEngagementStats(ctx context.Context, videoIDs []uuid.UUID) (map[uuid.UUID]*models.VideoEngagementStats, error) {
+	return s.statsRepo.GetVideoEngagementStatsBatch(ctx, videoIDs)
+}
+
 // GetUserEngagementProfile returns the engagement profile for a user
 func (s *InteractionService) GetUserEngagementProfile(ctx context.Context, userID uuid.UUID) (*models.UserEngagementProfile, error) {
 	return s.statsRepo.GetUserEngagementProfile(ctx, userID)

@@ -19,6 +19,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
+	"vihi-interaction-service/internal/client"
 	"vihi-interaction-service/internal/config"
 	"vihi-interaction-service/internal/handler"
 	"vihi-interaction-service/internal/middleware"
@@ -121,6 +122,8 @@ func main() {
 			DefaultPageSize:   cfg.Service.DefaultPageSize,
 			MaxPageSize:       cfg.Service.MaxPageSize,
 			RedisKeyPrefix:    cfg.Redis.KeyPrefix,
+			LikeRateLimit:     cfg.Service.LikeRateLimit,
+			CommentRateLimit:  cfg.Service.CommentRateLimit,
 		},
 		redisClient,
 		kafkaPublisher,
@@ -134,8 +137,15 @@ func main() {
 		statsRepo,
 	)
 
+	// User client for resolving likers and comment authors (GetVideoLikes, Comment.User)
+	var userClient *client.UserClient
+	if cfg.UserService.URL != "" {
+		userClient = client.NewUserClient(cfg.UserService.URL, cfg.UserService.Timeout)
+		logger.Info("User service client enabled for interaction resolution")
+	}
+
 	// Initialize handlers
-	interactionHandler := handler.NewInteractionServiceHandler(interactionService)
+	interactionHandler := handler.NewInteractionServiceHandler(interactionService, userClient)
 	internalInteractionHandler := handler.NewInternalInteractionServiceHandler(interactionService)
 
 	// Create interceptors

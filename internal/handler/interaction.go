@@ -19,12 +19,19 @@ import (
 
 // InteractionServiceHandler implements the InteractionService RPC handlers
 type InteractionServiceHandler struct {
-	svc *service.InteractionService
+	svc        *service.InteractionService
+	userClient UserResolver
 }
 
-// NewInteractionServiceHandler creates a new interaction service handler
-func NewInteractionServiceHandler(svc *service.InteractionService) *InteractionServiceHandler {
-	return &InteractionServiceHandler{svc: svc}
+// UserResolver resolves user IDs to summaries (e.g. for GetVideoLikes and Comment.User). May be nil.
+type UserResolver interface {
+	BatchGetUserSummaries(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]*models.UserSummary, error)
+}
+
+// NewInteractionServiceHandler creates a new interaction service handler.
+// userClient is optional; if nil, GetVideoLikes and comments will return user_id only (no UserSummary).
+func NewInteractionServiceHandler(svc *service.InteractionService, userClient UserResolver) *InteractionServiceHandler {
+	return &InteractionServiceHandler{svc: svc, userClient: userClient}
 }
 
 // Ensure we implement the interface
@@ -137,10 +144,20 @@ func (h *InteractionServiceHandler) GetVideoLikes(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	// Convert to UserSummary (would need to fetch from user service)
 	users := make([]*interactionv1.UserSummary, len(userIDs))
-	for i, id := range userIDs {
-		users[i] = &interactionv1.UserSummary{Id: id.String()}
+	if h.userClient != nil && len(userIDs) > 0 {
+		summaries, _ := h.userClient.BatchGetUserSummaries(ctx, userIDs)
+		for i, id := range userIDs {
+			if s, ok := summaries[id]; ok {
+				users[i] = userSummaryToProto(s)
+			} else {
+				users[i] = &interactionv1.UserSummary{Id: id.String()}
+			}
+		}
+	} else {
+		for i, id := range userIDs {
+			users[i] = &interactionv1.UserSummary{Id: id.String()}
+		}
 	}
 
 	return connect.NewResponse(&interactionv1.GetVideoLikesResponse{
@@ -288,6 +305,8 @@ func (h *InteractionServiceHandler) GetVideoComments(
 		return nil, errutil.ToConnectError(err)
 	}
 
+	h.attachCommentUsers(ctx, comments)
+
 	protoComments := make([]*interactionv1.Comment, len(comments))
 	for i, c := range comments {
 		protoComments[i] = commentToProto(c)
@@ -315,6 +334,8 @@ func (h *InteractionServiceHandler) GetCommentReplies(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
+
+	h.attachCommentUsers(ctx, replies)
 
 	protoReplies := make([]*interactionv1.Comment, len(replies))
 	for i, r := range replies {
@@ -891,16 +912,47 @@ func commentToProto(c *models.Comment) *interactionv1.Comment {
 	}
 
 	if c.User != nil {
-		proto.User = &interactionv1.UserSummary{
-			Id:          c.User.ID.String(),
-			Username:    c.User.Username,
-			DisplayName: c.User.DisplayName,
-			AvatarUrl:   c.User.AvatarURL,
-			IsVerified:  c.User.IsVerified,
-		}
+		proto.User = userSummaryToProto(c.User)
 	}
 
 	return proto
+}
+
+func userSummaryToProto(s *models.UserSummary) *interactionv1.UserSummary {
+	if s == nil {
+		return nil
+	}
+	return &interactionv1.UserSummary{
+		Id:          s.ID.String(),
+		Username:    s.Username,
+		DisplayName: s.DisplayName,
+		AvatarUrl:   s.AvatarURL,
+		IsVerified:  s.IsVerified,
+	}
+}
+
+// attachCommentUsers resolves User for each comment via user service when userClient is set.
+func (h *InteractionServiceHandler) attachCommentUsers(ctx context.Context, comments []*models.Comment) {
+	if h.userClient == nil || len(comments) == 0 {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(comments))
+	seen := make(map[uuid.UUID]bool)
+	for _, c := range comments {
+		if !seen[c.UserID] {
+			seen[c.UserID] = true
+			ids = append(ids, c.UserID)
+		}
+	}
+	summaries, err := h.userClient.BatchGetUserSummaries(ctx, ids)
+	if err != nil {
+		return
+	}
+	for _, c := range comments {
+		if s, ok := summaries[c.UserID]; ok {
+			c.User = s
+		}
+	}
 }
 
 func paginationFromRequest(p *commonv1.PaginationRequest) (int, int) {

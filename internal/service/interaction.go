@@ -22,6 +22,8 @@ type Config struct {
 	DefaultPageSize   int
 	MaxPageSize       int
 	RedisKeyPrefix    string
+	LikeRateLimit     int // per user per minute (0 = disabled)
+	CommentRateLimit  int // per user per minute (0 = disabled)
 }
 
 // DefaultConfig returns default configuration
@@ -31,6 +33,8 @@ func DefaultConfig() Config {
 		ViewSessionWindow: 30 * time.Minute,
 		DefaultPageSize:   20,
 		MaxPageSize:       100,
+		LikeRateLimit:     100,
+		CommentRateLimit:  30,
 	}
 }
 
@@ -97,6 +101,10 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 		}
 		newIsLiked = false
 	} else {
+		// Rate limit: new likes only
+		if err := s.checkLikeRateLimit(ctx, userID); err != nil {
+			return false, 0, err
+		}
 		// Like
 		if _, err := s.likeRepo.CreateVideoLike(ctx, userID, videoID); err != nil {
 			return false, 0, fmt.Errorf("failed to like video: %w", err)
@@ -181,6 +189,9 @@ func (s *InteractionService) GetUserLikes(ctx context.Context, userID uuid.UUID,
 
 // CreateComment creates a new comment
 func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID uuid.UUID, content string, parentID *uuid.UUID) (*models.Comment, error) {
+	if err := s.checkCommentRateLimit(ctx, userID); err != nil {
+		return nil, err
+	}
 	// Validate content
 	if err := ValidateCommentContent(content, s.config.MaxCommentLength); err != nil {
 		return nil, err
@@ -564,6 +575,44 @@ func (s *InteractionService) ReportComment(ctx context.Context, userID, commentI
 }
 
 // ==================== HELPER METHODS ====================
+
+const rateLimitWindow = 60 * time.Second
+
+func (s *InteractionService) checkLikeRateLimit(ctx context.Context, userID uuid.UUID) error {
+	if s.config.LikeRateLimit <= 0 {
+		return nil
+	}
+	key := fmt.Sprintf("%s:ratelimit:like:%s", s.config.RedisKeyPrefix, userID.String())
+	n, err := s.redis.Incr(ctx, key).Result()
+	if err != nil {
+		return nil // allow on Redis failure to avoid blocking
+	}
+	if n == 1 {
+		s.redis.Expire(ctx, key, rateLimitWindow)
+	}
+	if n > int64(s.config.LikeRateLimit) {
+		return errutil.ErrRateLimitExceeded
+	}
+	return nil
+}
+
+func (s *InteractionService) checkCommentRateLimit(ctx context.Context, userID uuid.UUID) error {
+	if s.config.CommentRateLimit <= 0 {
+		return nil
+	}
+	key := fmt.Sprintf("%s:ratelimit:comment:%s", s.config.RedisKeyPrefix, userID.String())
+	n, err := s.redis.Incr(ctx, key).Result()
+	if err != nil {
+		return nil
+	}
+	if n == 1 {
+		s.redis.Expire(ctx, key, rateLimitWindow)
+	}
+	if n > int64(s.config.CommentRateLimit) {
+		return errutil.ErrRateLimitExceeded
+	}
+	return nil
+}
 
 func (s *InteractionService) normalizePagination(limit, offset int) (int, int) {
 	if limit <= 0 {
