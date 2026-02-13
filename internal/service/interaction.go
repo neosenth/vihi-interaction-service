@@ -52,6 +52,7 @@ type InteractionService struct {
 	eventRepo    *repository.EventRepository
 	reportRepo   *repository.ReportRepository
 	statsRepo    *repository.StatsRepository
+	flagsRepo    *repository.InteractionFlagsRepository
 }
 
 // NewInteractionService creates a new interaction service
@@ -67,6 +68,7 @@ func NewInteractionService(
 	eventRepo *repository.EventRepository,
 	reportRepo *repository.ReportRepository,
 	statsRepo *repository.StatsRepository,
+	flagsRepo *repository.InteractionFlagsRepository,
 ) *InteractionService {
 	return &InteractionService{
 		config:         config,
@@ -80,6 +82,7 @@ func NewInteractionService(
 		eventRepo:      eventRepo,
 		reportRepo:     reportRepo,
 		statsRepo:      statsRepo,
+		flagsRepo:      flagsRepo,
 	}
 }
 
@@ -110,6 +113,10 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 			return false, 0, fmt.Errorf("failed to like video: %w", err)
 		}
 		newIsLiked = true
+	}
+
+	if s.flagsRepo != nil {
+		_ = s.flagsRepo.SetLiked(ctx, userID, videoID, newIsLiked)
 	}
 
 	// Get updated count
@@ -143,6 +150,9 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uuid.UUID) (int64, error) {
 	if err := s.likeRepo.DeleteVideoLike(ctx, userID, videoID); err != nil {
 		return 0, fmt.Errorf("failed to unlike video: %w", err)
+	}
+	if s.flagsRepo != nil {
+		_ = s.flagsRepo.SetLiked(ctx, userID, videoID, false)
 	}
 
 	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
@@ -220,6 +230,9 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 
 	if err := s.commentRepo.Create(ctx, comment); err != nil {
 		return nil, fmt.Errorf("failed to create comment: %w", err)
+	}
+	if s.flagsRepo != nil {
+		_ = s.flagsRepo.SetCommented(ctx, userID, videoID, true)
 	}
 
 	// Get comment count for event
@@ -323,6 +336,13 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 	// Delete
 	if err := s.commentRepo.Delete(ctx, commentID); err != nil {
 		return fmt.Errorf("failed to delete comment: %w", err)
+	}
+	// If user has no other non-deleted comments on this video, clear is_commented flag
+	if s.flagsRepo != nil {
+		hasOther, _ := s.commentRepo.HasUserCommented(ctx, userID, comment.VideoID)
+		if !hasOther {
+			_ = s.flagsRepo.SetCommented(ctx, userID, comment.VideoID, false)
+		}
 	}
 
 	// Get updated count
@@ -479,6 +499,9 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 		newIsBookmarked = true
 	}
 
+	if s.flagsRepo != nil {
+		_ = s.flagsRepo.SetBookmarked(ctx, userID, videoID, newIsBookmarked)
+	}
 	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
 	return newIsBookmarked, count, nil
 }
@@ -488,7 +511,9 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 	if err := s.bookmarkRepo.Delete(ctx, userID, videoID); err != nil {
 		return 0, fmt.Errorf("failed to remove bookmark: %w", err)
 	}
-
+	if s.flagsRepo != nil {
+		_ = s.flagsRepo.SetBookmarked(ctx, userID, videoID, false)
+	}
 	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
 	return count, nil
 }

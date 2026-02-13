@@ -48,6 +48,7 @@ func (suite *EventTrackingTestSuite) SetupSuite() {
 	suite.eventRepo = repository.NewEventRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Create Redis client
 	redisClient := redis.NewClient(&redis.Options{
@@ -71,6 +72,7 @@ func (suite *EventTrackingTestSuite) SetupSuite() {
 		suite.eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// Generate test IDs

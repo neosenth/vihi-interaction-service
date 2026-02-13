@@ -46,6 +46,7 @@ func (suite *ViewTrackingTestSuite) SetupSuite() {
 	suite.viewRepo = repository.NewViewRepository(db)
 	eventRepo := repository.NewEventRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Create Redis client
 	suite.redisClient = redis.NewClient(&redis.Options{
@@ -69,6 +70,7 @@ func (suite *ViewTrackingTestSuite) SetupSuite() {
 		eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// Generate test IDs

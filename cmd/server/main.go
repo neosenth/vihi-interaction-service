@@ -113,6 +113,7 @@ func main() {
 	eventRepo := repository.NewEventRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Initialize service
 	interactionService := service.NewInteractionService(
@@ -135,6 +136,7 @@ func main() {
 		eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// User client for resolving likers and comment authors (GetVideoLikes, Comment.User)

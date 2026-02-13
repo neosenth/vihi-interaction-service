@@ -47,6 +47,7 @@ func (suite *LikeServiceTestSuite) SetupSuite() {
 	eventRepo := repository.NewEventRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Create Redis client (can be nil for these tests)
 	redisClient := redis.NewClient(&redis.Options{
@@ -70,6 +71,7 @@ func (suite *LikeServiceTestSuite) SetupSuite() {
 		eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// Create test data

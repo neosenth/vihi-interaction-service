@@ -48,6 +48,7 @@ func (suite *ShareBookmarkTestSuite) SetupSuite() {
 	eventRepo := repository.NewEventRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Create Redis client
 	redisClient := redis.NewClient(&redis.Options{
@@ -70,6 +71,7 @@ func (suite *ShareBookmarkTestSuite) SetupSuite() {
 		eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// Create test users

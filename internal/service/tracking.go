@@ -380,16 +380,21 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 // GetVideoInteractionState returns all interaction states for a video
 func (s *InteractionService) GetVideoInteractionState(ctx context.Context, userID, videoID uuid.UUID) (*models.VideoInteractionState, error) {
 	state := &models.VideoInteractionState{}
-
-	// Get user-specific states
-	isLiked, _ := s.likeRepo.IsVideoLiked(ctx, userID, videoID)
-	state.IsLiked = isLiked
-
-	isBookmarked, _ := s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
-	state.IsBookmarked = isBookmarked
-
-	hasCommented, _ := s.commentRepo.HasUserCommented(ctx, userID, videoID)
-	state.HasCommented = hasCommented
+	if s.flagsRepo != nil {
+		m, _ := s.flagsRepo.GetBatch(ctx, userID, []uuid.UUID{videoID})
+		if st := m[videoID]; st != nil {
+			state.IsLiked = st.IsLiked
+			state.IsBookmarked = st.IsBookmarked
+			state.HasCommented = st.HasCommented
+		}
+	} else {
+		isLiked, _ := s.likeRepo.IsVideoLiked(ctx, userID, videoID)
+		state.IsLiked = isLiked
+		isBookmarked, _ := s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
+		state.IsBookmarked = isBookmarked
+		hasCommented, _ := s.commentRepo.HasUserCommented(ctx, userID, videoID)
+		state.HasCommented = hasCommented
+	}
 
 	// Get counts
 	likeCount, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
@@ -410,27 +415,19 @@ func (s *InteractionService) GetVideoInteractionState(ctx context.Context, userI
 	return state, nil
 }
 
-// BatchGetVideoInteractionStates returns interaction states for multiple videos
+// BatchGetVideoInteractionStates returns interaction states for multiple videos (single read from user_video_interaction_flags).
 func (s *InteractionService) BatchGetVideoInteractionStates(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]*models.VideoInteractionState, error) {
 	if len(videoIDs) == 0 {
 		return make(map[uuid.UUID]*models.VideoInteractionState), nil
 	}
-
-	// Batch check likes
-	likedMap, _ := s.likeRepo.BatchCheckVideoLikes(ctx, userID, videoIDs)
-
-	// Batch check bookmarks
-	bookmarkedMap, _ := s.bookmarkRepo.BatchCheckBookmarks(ctx, userID, videoIDs)
-
-	// Build result
+	if s.flagsRepo != nil {
+		return s.flagsRepo.GetBatch(ctx, userID, videoIDs)
+	}
+	// Fallback: no flags table (e.g. before migration)
 	result := make(map[uuid.UUID]*models.VideoInteractionState)
 	for _, videoID := range videoIDs {
-		result[videoID] = &models.VideoInteractionState{
-			IsLiked:      likedMap[videoID],
-			IsBookmarked: bookmarkedMap[videoID],
-		}
+		result[videoID] = &models.VideoInteractionState{}
 	}
-
 	return result, nil
 }
 

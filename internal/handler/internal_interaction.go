@@ -109,8 +109,10 @@ func (h *InternalInteractionServiceHandler) BatchGetVideoInteractionStates(
 	protoStates := make(map[string]*interactionv1.VideoInteractionState)
 	for videoID, state := range states {
 		protoStates[videoID.String()] = &interactionv1.VideoInteractionState{
-			IsLiked:      state.IsLiked,
-			IsBookmarked: state.IsBookmarked,
+			IsLiked:            state.IsLiked,
+			IsBookmarked:       state.IsBookmarked,
+			IsFollowingCreator: state.IsFollowingCreator,
+			IsCommented:        state.HasCommented,
 		}
 	}
 

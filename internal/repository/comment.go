@@ -197,6 +197,30 @@ func (r *CommentRepository) HasUserCommented(ctx context.Context, userID, videoI
 	return exists, nil
 }
 
+// BatchHasUserCommented returns which of the given video IDs the user has commented on.
+func (r *CommentRepository) BatchHasUserCommented(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if len(videoIDs) == 0 {
+		return nil, nil
+	}
+	query, args, err := sqlx.In(`
+		SELECT DISTINCT video_id FROM comments
+		WHERE user_id = ? AND video_id IN (?) AND is_deleted = FALSE
+	`, userID, videoIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build batch comment query: %w", err)
+	}
+	query = r.db.Rebind(query)
+	var ids []uuid.UUID
+	if err := r.db.SelectContext(ctx, &ids, query, args...); err != nil {
+		return nil, fmt.Errorf("failed to batch check user comments: %w", err)
+	}
+	out := make(map[uuid.UUID]bool)
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // GetCommentsByIDs retrieves multiple comments by their IDs
 func (r *CommentRepository) GetCommentsByIDs(ctx context.Context, ids []uuid.UUID) ([]*models.Comment, error) {
 	if len(ids) == 0 {

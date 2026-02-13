@@ -265,6 +265,23 @@ CREATE TABLE IF NOT EXISTS user_engagement_profiles (
 );
 
 -- ============================================================================
+-- USER VIDEO INTERACTION FLAGS (for fast BatchGetVideoInteractionStates)
+-- ============================================================================
+-- Denormalized flags per (user_id, video_id). Kept in sync on like/bookmark/comment.
+
+CREATE TABLE IF NOT EXISTS user_video_interaction_flags (
+    user_id UUID NOT NULL,
+    video_id UUID NOT NULL,
+    is_liked BOOLEAN NOT NULL DEFAULT FALSE,
+    is_bookmarked BOOLEAN NOT NULL DEFAULT FALSE,
+    is_commented BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    PRIMARY KEY (user_id, video_id)
+);
+
+CREATE INDEX idx_user_video_interaction_flags_user_id ON user_video_interaction_flags(user_id);
+
+-- ============================================================================
 -- COUNTER CACHE TABLE
 -- ============================================================================
 -- For real-time counter updates (synced from Redis periodically)

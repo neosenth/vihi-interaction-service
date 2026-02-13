@@ -45,6 +45,7 @@ func (suite *AnalyticsTestSuite) SetupSuite() {
 	eventRepo := repository.NewEventRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Create Redis client
 	redisClient := redis.NewClient(&redis.Options{
@@ -68,6 +69,7 @@ func (suite *AnalyticsTestSuite) SetupSuite() {
 		eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// Generate test IDs
@@ -87,6 +89,8 @@ func (suite *AnalyticsTestSuite) SetupTest() {
 	_, err = suite.db.Exec("DELETE FROM video_shares")
 	require.NoError(suite.T(), err)
 	_, err = suite.db.Exec("DELETE FROM bookmarks")
+	require.NoError(suite.T(), err)
+	_, err = suite.db.Exec("DELETE FROM user_video_interaction_flags")
 	require.NoError(suite.T(), err)
 }
 

@@ -50,6 +50,7 @@ func (suite *CommentServiceTestSuite) SetupSuite() {
 	eventRepo := repository.NewEventRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
+	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Create Redis client
 	redisClient := redis.NewClient(&redis.Options{
@@ -72,6 +73,7 @@ func (suite *CommentServiceTestSuite) SetupSuite() {
 		eventRepo,
 		reportRepo,
 		statsRepo,
+		flagsRepo,
 	)
 
 	// Create test users
