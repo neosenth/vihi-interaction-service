@@ -50,4 +50,3 @@ func ValidateCommentSortBy(sortBy string) CommentSortBy {
 		return CommentSortByPopular // Default to popular
 	}
 }
-

@@ -21,11 +21,11 @@ import (
 // ReportServiceTestSuite is the test suite for report APIs
 type ReportServiceTestSuite struct {
 	suite.Suite
-	db          *sqlx.DB
-	service     *service.InteractionService
-	reportRepo  *repository.ReportRepository
-	testUserID  uuid.UUID
-	testVideoID uuid.UUID
+	db            *sqlx.DB
+	service       *service.InteractionService
+	reportRepo    *repository.ReportRepository
+	testUserID    uuid.UUID
+	testVideoID   uuid.UUID
 	testCommentID uuid.UUID
 }
 

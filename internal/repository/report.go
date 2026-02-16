@@ -150,4 +150,3 @@ func (r *ReportRepository) GetReportCountByContent(ctx context.Context, contentT
 
 	return count, nil
 }
-

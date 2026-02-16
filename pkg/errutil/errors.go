@@ -9,28 +9,28 @@ import (
 // Common error definitions
 var (
 	// Not found errors
-	ErrVideoNotFound   = errors.New("video not found")
-	ErrCommentNotFound = errors.New("comment not found")
-	ErrViewNotFound    = errors.New("view session not found")
+	ErrVideoNotFound    = errors.New("video not found")
+	ErrCommentNotFound  = errors.New("comment not found")
+	ErrViewNotFound     = errors.New("view session not found")
 	ErrBookmarkNotFound = errors.New("bookmark not found")
 
 	// Access errors
-	ErrAccessDenied    = errors.New("access denied")
-	ErrUnauthorized    = errors.New("unauthorized")
-	ErrForbidden       = errors.New("forbidden")
-	ErrNotOwner        = errors.New("not the owner of this resource")
+	ErrAccessDenied = errors.New("access denied")
+	ErrUnauthorized = errors.New("unauthorized")
+	ErrForbidden    = errors.New("forbidden")
+	ErrNotOwner     = errors.New("not the owner of this resource")
 
 	// Validation errors
-	ErrInvalidInput       = errors.New("invalid input")
-	ErrInvalidVideoID     = errors.New("invalid video ID")
-	ErrInvalidCommentID   = errors.New("invalid comment ID")
-	ErrInvalidUserID      = errors.New("invalid user ID")
-	ErrInvalidSessionID   = errors.New("invalid session ID")
-	ErrInvalidEventType   = errors.New("invalid event type")
-	ErrInvalidPlatform    = errors.New("invalid share platform")
+	ErrInvalidInput        = errors.New("invalid input")
+	ErrInvalidVideoID      = errors.New("invalid video ID")
+	ErrInvalidCommentID    = errors.New("invalid comment ID")
+	ErrInvalidUserID       = errors.New("invalid user ID")
+	ErrInvalidSessionID    = errors.New("invalid session ID")
+	ErrInvalidEventType    = errors.New("invalid event type")
+	ErrInvalidPlatform     = errors.New("invalid share platform")
 	ErrInvalidReportReason = errors.New("invalid report reason")
-	ErrContentTooLong     = errors.New("content exceeds maximum length")
-	ErrContentEmpty       = errors.New("content cannot be empty")
+	ErrContentTooLong      = errors.New("content exceeds maximum length")
+	ErrContentEmpty        = errors.New("content cannot be empty")
 
 	// State errors
 	ErrAlreadyLiked      = errors.New("already liked")
@@ -154,4 +154,3 @@ func NewFailedPreconditionError(message string) *connect.Error {
 func NewResourceExhaustedError(message string) *connect.Error {
 	return connect.NewError(connect.CodeResourceExhausted, errors.New(message))
 }
-

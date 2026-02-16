@@ -61,8 +61,8 @@ func (h *InternalInteractionServiceHandler) GetUserEngagementProfile(
 	return connect.NewResponse(&interactionv1.GetUserEngagementProfileResponse{
 		ContentPreferences:        contentPrefs,
 		PreferredHashtags:         profile.PreferredHashtags,
-		PreferredSounds:          profile.PreferredSounds,
-		PreferredCreators:        profile.PreferredCreators,
+		PreferredSounds:           profile.PreferredSounds,
+		PreferredCreators:         profile.PreferredCreators,
 		AvgWatchTimeSeconds:       profile.AvgWatchTimeSeconds,
 		AvgSessionDurationMinutes: profile.AvgSessionDurationMinutes,
 		AvgVideosPerSession:       profile.AvgVideosPerSession,

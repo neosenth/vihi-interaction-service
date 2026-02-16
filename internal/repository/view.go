@@ -218,4 +218,3 @@ func (r *ViewRepository) GetUserViewHistory(ctx context.Context, userID uuid.UUI
 
 	return views, nil
 }
-

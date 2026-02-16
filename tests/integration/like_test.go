@@ -21,13 +21,13 @@ import (
 // LikeServiceTestSuite tests Like functionality with real database
 type LikeServiceTestSuite struct {
 	suite.Suite
-	db              *sqlx.DB
-	service         *service.InteractionService
-	likeRepo        *repository.LikeRepository
-	testUserID      uuid.UUID
-	testVideoID     uuid.UUID
-	anotherUserID   uuid.UUID
-	anotherVideoID  uuid.UUID
+	db             *sqlx.DB
+	service        *service.InteractionService
+	likeRepo       *repository.LikeRepository
+	testUserID     uuid.UUID
+	testVideoID    uuid.UUID
+	anotherUserID  uuid.UUID
+	anotherVideoID uuid.UUID
 }
 
 // SetupSuite runs once before all tests

@@ -89,4 +89,3 @@ func ValidateReportDetails(details string) string {
 	}
 	return details
 }
-

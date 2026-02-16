@@ -36,11 +36,11 @@ func (r *InteractionFlagsRepository) GetBatch(ctx context.Context, userID uuid.U
 	}
 	query = r.db.Rebind(query)
 	var rows []struct {
-		UserID      uuid.UUID `db:"user_id"`
-		VideoID     uuid.UUID `db:"video_id"`
-		IsLiked     bool      `db:"is_liked"`
-		IsBookmarked bool     `db:"is_bookmarked"`
-		IsCommented bool      `db:"is_commented"`
+		UserID       uuid.UUID `db:"user_id"`
+		VideoID      uuid.UUID `db:"video_id"`
+		IsLiked      bool      `db:"is_liked"`
+		IsBookmarked bool      `db:"is_bookmarked"`
+		IsCommented  bool      `db:"is_commented"`
 	}
 	if err := r.db.SelectContext(ctx, &rows, query, args...); err != nil {
 		return nil, fmt.Errorf("failed to get interaction flags: %w", err)

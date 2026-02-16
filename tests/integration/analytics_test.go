@@ -20,10 +20,10 @@ import (
 // AnalyticsTestSuite tests Analytics APIs
 type AnalyticsTestSuite struct {
 	suite.Suite
-	db          *sqlx.DB
-	service     *service.InteractionService
-	testUserID  uuid.UUID
-	testVideoID uuid.UUID
+	db           *sqlx.DB
+	service      *service.InteractionService
+	testUserID   uuid.UUID
+	testVideoID  uuid.UUID
 	testVideo2ID uuid.UUID
 	testVideo3ID uuid.UUID
 }

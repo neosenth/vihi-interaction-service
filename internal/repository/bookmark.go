@@ -183,4 +183,3 @@ func (r *BookmarkRepository) UpdateCollection(ctx context.Context, userID, video
 	_, err := r.db.ExecContext(ctx, query, userID, videoID, collectionID)
 	return err
 }
-

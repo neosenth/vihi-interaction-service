@@ -245,4 +245,3 @@ func (r *CommentRepository) GetCommentsByIDs(ctx context.Context, ids []uuid.UUI
 
 	return comments, nil
 }
-

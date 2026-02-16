@@ -27,4 +27,3 @@ type LikedVideo struct {
 	VideoID uuid.UUID `db:"video_id"`
 	LikedAt time.Time `db:"created_at"`
 }
-

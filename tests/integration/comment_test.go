@@ -24,13 +24,13 @@ import (
 // CommentServiceTestSuite tests Comment functionality with real database
 type CommentServiceTestSuite struct {
 	suite.Suite
-	db             *sqlx.DB
-	service        *service.InteractionService
-	commentRepo    *repository.CommentRepository
-	likeRepo       *repository.LikeRepository
-	testUserID     uuid.UUID
-	testVideoID    uuid.UUID
-	anotherUserID  uuid.UUID
+	db            *sqlx.DB
+	service       *service.InteractionService
+	commentRepo   *repository.CommentRepository
+	likeRepo      *repository.LikeRepository
+	testUserID    uuid.UUID
+	testVideoID   uuid.UUID
+	anotherUserID uuid.UUID
 }
 
 // SetupSuite runs once before all tests

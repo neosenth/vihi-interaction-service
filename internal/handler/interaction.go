@@ -1099,4 +1099,3 @@ func eventTypeToString(e interactionv1.VideoEventType) string {
 		return "unknown"
 	}
 }
-

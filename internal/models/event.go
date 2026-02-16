@@ -89,10 +89,10 @@ func IsValidEventType(eventType string) bool {
 // IsHighValueEvent returns true if this event type is high-value for recommendations
 func IsHighValueEvent(eventType VideoEventType) bool {
 	highValueEvents := map[VideoEventType]bool{
-		EventTypeReplay:     true,
-		EventTypeComplete:   true,
+		EventTypeReplay:      true,
+		EventTypeComplete:    true,
 		EventTypeShareIntent: true,
-		EventTypeProfileTap: true,
+		EventTypeProfileTap:  true,
 	}
 	return highValueEvents[eventType]
 }
@@ -104,4 +104,3 @@ func IsNegativeSignal(eventType VideoEventType) bool {
 	}
 	return negativeEvents[eventType]
 }
-

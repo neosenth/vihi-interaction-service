@@ -164,12 +164,12 @@ func (s *InteractionService) UpdateViewProgress(ctx context.Context, input Updat
 
 // CompleteViewSessionInput holds input for completing a view session
 type CompleteViewSessionInput struct {
-	ViewID             uuid.UUID
-	FinalWatchTimeMs   int32
-	FinalWatchPercent  float32
-	ReplayCount        int32
-	LoopCount          int32
-	ExitReason         string
+	ViewID            uuid.UUID
+	FinalWatchTimeMs  int32
+	FinalWatchPercent float32
+	ReplayCount       int32
+	LoopCount         int32
+	ExitReason        string
 }
 
 // CompleteViewSession completes a view session
@@ -485,4 +485,3 @@ func (s *InteractionService) BatchGetVideoEngagementStats(ctx context.Context, v
 func (s *InteractionService) GetUserEngagementProfile(ctx context.Context, userID uuid.UUID) (*models.UserEngagementProfile, error) {
 	return s.statsRepo.GetUserEngagementProfile(ctx, userID)
 }
-

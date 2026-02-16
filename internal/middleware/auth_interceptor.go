@@ -98,4 +98,3 @@ var PublicEndpoints = map[string]bool{
 func IsPublicEndpoint(procedure string) bool {
 	return PublicEndpoints[procedure]
 }
-

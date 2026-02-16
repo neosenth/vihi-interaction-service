@@ -10,4 +10,3 @@ type UserSummary struct {
 	AvatarURL   string    `json:"avatar_url" db:"avatar_url"`
 	IsVerified  bool      `json:"is_verified" db:"is_verified"`
 }
-

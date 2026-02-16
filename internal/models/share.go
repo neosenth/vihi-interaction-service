@@ -58,4 +58,3 @@ type ShareStats struct {
 	TotalShares       int64            `db:"total_shares"`
 	PlatformBreakdown map[string]int64 `db:"-"`
 }
-

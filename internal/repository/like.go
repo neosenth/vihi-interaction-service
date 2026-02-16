@@ -253,4 +253,3 @@ func (r *LikeRepository) BatchCheckCommentLikes(ctx context.Context, userID uuid
 
 	return result, nil
 }
-

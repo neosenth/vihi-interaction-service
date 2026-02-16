@@ -33,15 +33,15 @@ const (
 type ReportReason string
 
 const (
-	ReportReasonSpam          ReportReason = "spam"
-	ReportReasonHarassment    ReportReason = "harassment"
-	ReportReasonHateSpeech    ReportReason = "hate_speech"
-	ReportReasonViolence      ReportReason = "violence"
-	ReportReasonNudity        ReportReason = "nudity"
+	ReportReasonSpam           ReportReason = "spam"
+	ReportReasonHarassment     ReportReason = "harassment"
+	ReportReasonHateSpeech     ReportReason = "hate_speech"
+	ReportReasonViolence       ReportReason = "violence"
+	ReportReasonNudity         ReportReason = "nudity"
 	ReportReasonMisinformation ReportReason = "misinformation"
-	ReportReasonCopyright     ReportReason = "copyright"
-	ReportReasonSelfHarm      ReportReason = "self_harm"
-	ReportReasonOther         ReportReason = "other"
+	ReportReasonCopyright      ReportReason = "copyright"
+	ReportReasonSelfHarm       ReportReason = "self_harm"
+	ReportReasonOther          ReportReason = "other"
 )
 
 // ReportStatus represents the status of a report
@@ -56,19 +56,18 @@ const (
 
 // ValidReportReasons contains all valid report reasons
 var ValidReportReasons = map[ReportReason]bool{
-	ReportReasonSpam:          true,
-	ReportReasonHarassment:    true,
-	ReportReasonHateSpeech:    true,
-	ReportReasonViolence:      true,
-	ReportReasonNudity:        true,
+	ReportReasonSpam:           true,
+	ReportReasonHarassment:     true,
+	ReportReasonHateSpeech:     true,
+	ReportReasonViolence:       true,
+	ReportReasonNudity:         true,
 	ReportReasonMisinformation: true,
-	ReportReasonCopyright:     true,
-	ReportReasonSelfHarm:      true,
-	ReportReasonOther:         true,
+	ReportReasonCopyright:      true,
+	ReportReasonSelfHarm:       true,
+	ReportReasonOther:          true,
 }
 
 // IsValidReportReason checks if a reason is valid
 func IsValidReportReason(reason string) bool {
 	return ValidReportReasons[ReportReason(reason)]
 }
-

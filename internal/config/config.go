@@ -78,8 +78,8 @@ type ServiceConfig struct {
 	MaxPageSize     int
 
 	// Internal endpoints configuration
-	InternalEndpoints map[string]bool  // Service-to-service only RPCs
-	ServiceName       string           // Name of this service
+	InternalEndpoints map[string]bool // Service-to-service only RPCs
+	ServiceName       string          // Name of this service
 }
 
 // UserServiceConfig holds User Service client configuration
@@ -148,7 +148,7 @@ func Load() (*Config, error) {
 
 	// Initialize Internal Endpoints (service-to-service only, NOT accessible via gateway)
 	cfg.Service.InternalEndpoints = map[string]bool{
-		"/interaction.v1.InternalInteractionService/GetUserEngagementProfile":      true, // ML/personalization
+		"/interaction.v1.InternalInteractionService/GetUserEngagementProfile":       true, // ML/personalization
 		"/interaction.v1.InternalInteractionService/BatchGetVideoInteractionStates": true, // Performance optimization
 		// NOTE: GetUserLikes and GetUserBookmarks are client-facing (accessible via gateway with auth)
 	}

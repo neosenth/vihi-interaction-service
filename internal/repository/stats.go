@@ -234,4 +234,3 @@ func (r *StatsRepository) IncrementCounter(ctx context.Context, entityType strin
 
 	return newCount, nil
 }
-

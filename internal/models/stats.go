@@ -124,4 +124,3 @@ type VideoInteractionState struct {
 	BookmarkCount      int64 `db:"bookmark_count"`
 	ViewCount          int64 `db:"view_count"`
 }
-

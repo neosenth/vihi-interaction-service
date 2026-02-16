@@ -82,4 +82,3 @@ const (
 	DeviceTypeAndroid DeviceType = "android"
 	DeviceTypeWeb     DeviceType = "web"
 )
-

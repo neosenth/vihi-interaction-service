@@ -128,4 +128,3 @@ func (r *ShareRepository) GetRecentVideoShares(ctx context.Context, videoID uuid
 
 	return shares, nil
 }
-

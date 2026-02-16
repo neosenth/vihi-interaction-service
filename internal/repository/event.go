@@ -235,4 +235,3 @@ func (r *EventRepository) GetSkipCount(ctx context.Context, videoID uuid.UUID) (
 
 	return count, nil
 }
-
