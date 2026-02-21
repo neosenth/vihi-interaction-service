@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -78,4 +79,48 @@ func (c *UserClient) BatchGetUserSummaries(ctx context.Context, userIDs []uuid.U
 		}
 	}
 	return result, nil
+}
+
+// ResolveMentionedUserIDs resolves @username tokens to stable user IDs via authoritative user-service lookup.
+// Unknown usernames are skipped silently by design.
+func (c *UserClient) ResolveMentionedUserIDs(ctx context.Context, usernames []string) ([]uuid.UUID, error) {
+	if len(usernames) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(usernames))
+	normalized := make([]string, 0, len(usernames))
+	for _, username := range usernames {
+		u := strings.TrimSpace(strings.TrimPrefix(username, "@"))
+		if u == "" {
+			continue
+		}
+		key := strings.ToLower(u)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, u)
+	}
+	if len(normalized) == 0 {
+		return nil, nil
+	}
+
+	ids := make([]uuid.UUID, 0, len(normalized))
+	for _, username := range normalized {
+		req := connect.NewRequest(&userv1.GetUserByUsernameRequest{Username: username})
+		req.Header().Set(serviceNameHeader, serviceName)
+		resp, err := c.client.GetUserByUsername(ctx, req)
+		if err != nil || resp.Msg == nil || resp.Msg.User == nil || resp.Msg.User.Id == "" {
+			continue
+		}
+		id, parseErr := uuid.Parse(resp.Msg.User.Id)
+		if parseErr != nil {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int {
+		return strings.Compare(a.String(), b.String())
+	})
+	return slices.Compact(ids), nil
 }

@@ -66,6 +66,8 @@ const (
 	EventTypeLikeCreated    = "interaction.like.created"
 	EventTypeLikeDeleted    = "interaction.like.deleted"
 	EventTypeCommentCreated = "interaction.comment.created"
+	EventTypeMentionCreated = "interaction.mention.created"
+	EventTypeReplyCreated   = "interaction.reply.created"
 	EventTypeCommentUpdated = "interaction.comment.updated"
 	EventTypeCommentDeleted = "interaction.comment.deleted"
 	EventTypeShareCreated   = "interaction.share.created"
@@ -93,10 +95,12 @@ type LikeEvent struct {
 // CommentEvent represents a comment event
 type CommentEvent struct {
 	BaseEvent
-	CommentID    string `json:"comment_id"`
-	ParentID     string `json:"parent_id,omitempty"`
-	Content      string `json:"content,omitempty"` // Only for created events
-	CommentCount int64  `json:"comment_count"`
+	CommentID        string   `json:"comment_id"`
+	ParentID         string   `json:"parent_id,omitempty"`
+	ParentUserID     string   `json:"parent_user_id,omitempty"`
+	Content          string   `json:"content,omitempty"` // Only for created events
+	CommentCount     int64    `json:"comment_count"`
+	MentionedUserIDs []string `json:"mentioned_user_ids,omitempty"`
 }
 
 // ShareEvent represents a share event

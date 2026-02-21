@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +16,14 @@ import (
 	"vihi-interaction-service/pkg/errutil"
 	"vihi-interaction-service/pkg/kafka"
 )
+
+var usernameMentionRegex = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._])@([a-zA-Z0-9._]{3,30})`)
+
+const maxMentionsPerComment = 10
+
+type MentionResolver interface {
+	ResolveMentionedUserIDs(ctx context.Context, usernames []string) ([]uuid.UUID, error)
+}
 
 // Config holds service configuration
 type Config struct {
@@ -40,9 +50,10 @@ func DefaultConfig() Config {
 
 // InteractionService handles all interaction business logic
 type InteractionService struct {
-	config         Config
-	redis          *redis.Client
-	kafkaPublisher *kafka.Publisher
+	config          Config
+	redis           *redis.Client
+	kafkaPublisher  *kafka.Publisher
+	mentionResolver MentionResolver
 
 	likeRepo     *repository.LikeRepository
 	commentRepo  *repository.CommentRepository
@@ -84,6 +95,10 @@ func NewInteractionService(
 		statsRepo:      statsRepo,
 		flagsRepo:      flagsRepo,
 	}
+}
+
+func (s *InteractionService) SetMentionResolver(resolver MentionResolver) {
+	s.mentionResolver = resolver
 }
 
 // ==================== LIKE OPERATIONS ====================
@@ -210,6 +225,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 	// Sanitize content
 	content = SanitizeCommentContent(content)
 
+	var parentUserID string
 	// If this is a reply, verify parent exists
 	if parentID != nil {
 		parent, err := s.commentRepo.GetByID(ctx, *parentID)
@@ -219,6 +235,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 		if parent == nil || parent.IsDeleted {
 			return nil, errutil.ErrCommentNotFound
 		}
+		parentUserID = parent.UserID.String()
 	}
 
 	comment := &models.Comment{
@@ -240,6 +257,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
+		mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
 		go func() {
 			event := kafka.CommentEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -247,9 +265,11 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				CommentID:    comment.ID.String(),
-				Content:      content,
-				CommentCount: count,
+				CommentID:        comment.ID.String(),
+				Content:          content,
+				CommentCount:     count,
+				ParentUserID:     parentUserID,
+				MentionedUserIDs: mentionedUserIDs,
 			}
 			if parentID != nil {
 				event.ParentID = parentID.String()
@@ -257,10 +277,84 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish comment event", "error", err)
 			}
+			if parentID != nil {
+				replyEvent := event
+				replyEvent.BaseEvent.EventType = kafka.EventTypeReplyCreated
+				if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), replyEvent); err != nil {
+					slog.Error("Failed to publish reply event", "error", err)
+				}
+			}
+			if len(mentionedUserIDs) > 0 {
+				mentionEvent := event
+				mentionEvent.BaseEvent.EventType = kafka.EventTypeMentionCreated
+				if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), mentionEvent); err != nil {
+					slog.Error("Failed to publish mention event", "error", err)
+				}
+			}
 		}()
 	}
 
 	return comment, nil
+}
+
+func extractMentionedUsernames(content string) []string {
+	matches := usernameMentionRegex.FindAllStringSubmatch(content, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(matches))
+	usernames := make([]string, 0, len(matches))
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		username := strings.TrimSpace(m[1])
+		if username == "" {
+			continue
+		}
+		key := strings.ToLower(username)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		usernames = append(usernames, username)
+		if len(usernames) >= maxMentionsPerComment {
+			break
+		}
+	}
+	return usernames
+}
+
+func (s *InteractionService) resolveMentionedUserIDs(
+	ctx context.Context,
+	content string,
+	authorID uuid.UUID,
+) []string {
+	if s.mentionResolver == nil {
+		return nil
+	}
+	usernames := extractMentionedUsernames(content)
+	if len(usernames) == 0 {
+		return nil
+	}
+	ids, err := s.mentionResolver.ResolveMentionedUserIDs(ctx, usernames)
+	if err != nil || len(ids) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil || id == authorID {
+			continue
+		}
+		key := id.String()
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, key)
+	}
+	return result
 }
 
 // UpdateComment updates a comment

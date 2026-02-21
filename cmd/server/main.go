@@ -144,6 +144,7 @@ func main() {
 	if cfg.UserService.URL != "" {
 		userClient = client.NewUserClient(cfg.UserService.URL, cfg.UserService.Timeout)
 		logger.Info("User service client enabled for interaction resolution")
+		interactionService.SetMentionResolver(userClient)
 	}
 
 	// Initialize handlers
