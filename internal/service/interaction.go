@@ -25,6 +25,10 @@ type MentionResolver interface {
 	ResolveMentionedUserIDs(ctx context.Context, usernames []string) ([]uuid.UUID, error)
 }
 
+type userSummaryResolver interface {
+	BatchGetUserSummaries(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]*models.UserSummary, error)
+}
+
 // Config holds service configuration
 type Config struct {
 	MaxCommentLength  int
@@ -101,6 +105,22 @@ func (s *InteractionService) SetMentionResolver(resolver MentionResolver) {
 	s.mentionResolver = resolver
 }
 
+func (s *InteractionService) resolveActorMetadata(ctx context.Context, userID uuid.UUID) (displayName string, username string, avatarURL string) {
+	resolver, ok := s.mentionResolver.(userSummaryResolver)
+	if !ok || resolver == nil {
+		return "", "", ""
+	}
+	users, err := resolver.BatchGetUserSummaries(ctx, []uuid.UUID{userID})
+	if err != nil {
+		return "", "", ""
+	}
+	summary := users[userID]
+	if summary == nil {
+		return "", "", ""
+	}
+	return strings.TrimSpace(summary.DisplayName), strings.TrimSpace(summary.Username), strings.TrimSpace(summary.AvatarURL)
+}
+
 // ==================== LIKE OPERATIONS ====================
 
 // LikeVideo likes a video (toggle behavior)
@@ -139,6 +159,7 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
 			event := kafka.LikeEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -146,8 +167,11 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsLiked:   newIsLiked,
-				LikeCount: count,
+				IsLiked:     newIsLiked,
+				LikeCount:   count,
+				DisplayName: displayName,
+				Username:    username,
+				AvatarURL:   avatarURL,
 			}
 			if !newIsLiked {
 				event.EventType = kafka.EventTypeLikeDeleted
@@ -174,6 +198,7 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
 			event := kafka.LikeEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -181,8 +206,11 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsLiked:   false,
-				LikeCount: count,
+				IsLiked:     false,
+				LikeCount:   count,
+				DisplayName: displayName,
+				Username:    username,
+				AvatarURL:   avatarURL,
 			}
 			if err := s.kafkaPublisher.PublishLikeEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish unlike event", "error", err)
@@ -258,6 +286,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
 		mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
 			event := kafka.CommentEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -270,6 +299,9 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 				CommentCount:     count,
 				ParentUserID:     parentUserID,
 				MentionedUserIDs: mentionedUserIDs,
+				DisplayName:      displayName,
+				Username:         username,
+				AvatarURL:        avatarURL,
 			}
 			if parentID != nil {
 				event.ParentID = parentID.String()
@@ -393,6 +425,7 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
 			event := kafka.CommentEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -400,7 +433,10 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 					UserID:    userID.String(),
 					VideoID:   comment.VideoID.String(),
 				},
-				CommentID: commentID.String(),
+				CommentID:   commentID.String(),
+				DisplayName: displayName,
+				Username:    username,
+				AvatarURL:   avatarURL,
 			}
 			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish comment update event", "error", err)
@@ -444,6 +480,7 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
 			event := kafka.CommentEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -453,6 +490,9 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 				},
 				CommentID:    commentID.String(),
 				CommentCount: count,
+				DisplayName:  displayName,
+				Username:     username,
+				AvatarURL:    avatarURL,
 			}
 			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish comment delete event", "error", err)
@@ -536,6 +576,7 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
 			event := kafka.ShareEvent{
 				BaseEvent: kafka.BaseEvent{
@@ -543,8 +584,11 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				Platform:   platform,
-				ShareCount: count,
+				Platform:    platform,
+				ShareCount:  count,
+				DisplayName: displayName,
+				Username:    username,
+				AvatarURL:   avatarURL,
 			}
 			if recipientUserID != nil {
 				event.RecipientID = recipientUserID.String()

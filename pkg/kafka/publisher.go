@@ -88,8 +88,12 @@ type BaseEvent struct {
 // LikeEvent represents a like/unlike event
 type LikeEvent struct {
 	BaseEvent
-	IsLiked   bool  `json:"is_liked"`
-	LikeCount int64 `json:"like_count"`
+	IsLiked      bool   `json:"is_liked"`
+	LikeCount    int64  `json:"like_count"`
+	DisplayName  string `json:"display_name,omitempty"`
+	Username     string `json:"username,omitempty"`
+	AvatarURL    string `json:"avatar_url,omitempty"`
+	ThumbnailURL string `json:"thumbnail_url,omitempty"`
 }
 
 // CommentEvent represents a comment event
@@ -101,14 +105,22 @@ type CommentEvent struct {
 	Content          string   `json:"content,omitempty"` // Only for created events
 	CommentCount     int64    `json:"comment_count"`
 	MentionedUserIDs []string `json:"mentioned_user_ids,omitempty"`
+	DisplayName      string   `json:"display_name,omitempty"`
+	Username         string   `json:"username,omitempty"`
+	AvatarURL        string   `json:"avatar_url,omitempty"`
+	ThumbnailURL     string   `json:"thumbnail_url,omitempty"`
 }
 
 // ShareEvent represents a share event
 type ShareEvent struct {
 	BaseEvent
-	Platform    string `json:"platform"`
-	RecipientID string `json:"recipient_id,omitempty"`
-	ShareCount  int64  `json:"share_count"`
+	Platform     string `json:"platform"`
+	RecipientID  string `json:"recipient_id,omitempty"`
+	ShareCount   int64  `json:"share_count"`
+	DisplayName  string `json:"display_name,omitempty"`
+	Username     string `json:"username,omitempty"`
+	AvatarURL    string `json:"avatar_url,omitempty"`
+	ThumbnailURL string `json:"thumbnail_url,omitempty"`
 }
 
 // ViewEvent represents a view event
