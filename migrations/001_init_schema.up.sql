@@ -308,8 +308,17 @@ RETURNS TRIGGER AS $$
 BEGIN
     IF TG_OP = 'INSERT' AND NEW.parent_id IS NOT NULL THEN
         UPDATE comments SET reply_count = reply_count + 1 WHERE id = NEW.parent_id;
-    ELSIF TG_OP = 'UPDATE' AND OLD.is_deleted = FALSE AND NEW.is_deleted = TRUE AND NEW.parent_id IS NOT NULL THEN
-        UPDATE comments SET reply_count = reply_count - 1 WHERE id = NEW.parent_id;
+    ELSIF TG_OP = 'UPDATE'
+          AND OLD.is_deleted = FALSE
+          AND NEW.is_deleted = TRUE
+          AND NEW.parent_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM comments child
+              WHERE child.parent_id = NEW.id AND child.is_deleted = FALSE
+          ) THEN
+        UPDATE comments
+        SET reply_count = GREATEST(0, reply_count - 1)
+        WHERE id = NEW.parent_id;
     END IF;
     RETURN NEW;
 END;

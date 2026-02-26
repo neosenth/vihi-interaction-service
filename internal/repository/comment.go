@@ -13,6 +13,11 @@ import (
 	"vihi-interaction-service/internal/models"
 )
 
+const visibleCommentPredicate = `(c.is_deleted = FALSE OR EXISTS (
+		SELECT 1 FROM comments child
+		WHERE child.parent_id = c.id AND child.is_deleted = FALSE
+	))`
+
 // CommentRepository handles comment database operations
 type CommentRepository struct {
 	db *sqlx.DB
@@ -85,7 +90,10 @@ func (r *CommentRepository) Delete(ctx context.Context, id uuid.UUID) error {
 // GetVideoComments retrieves top-level comments for a video
 func (r *CommentRepository) GetVideoComments(ctx context.Context, videoID uuid.UUID, sortBy models.CommentSortBy, limit, offset int) ([]*models.Comment, int64, error) {
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM comments WHERE video_id = $1 AND parent_id IS NULL AND is_deleted = FALSE`
+	countQuery := fmt.Sprintf(
+		`SELECT COUNT(*) FROM comments c WHERE c.video_id = $1 AND c.parent_id IS NULL AND %s`,
+		visibleCommentPredicate,
+	)
 	var total int64
 	if err := r.db.GetContext(ctx, &total, countQuery, videoID); err != nil {
 		return nil, 0, fmt.Errorf("failed to count comments: %w", err)
@@ -105,13 +113,15 @@ func (r *CommentRepository) GetVideoComments(ctx context.Context, videoID uuid.U
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
-		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
-		FROM comments 
-		WHERE video_id = $1 AND parent_id IS NULL AND is_deleted = FALSE
+		SELECT c.id, c.video_id, c.user_id, c.parent_id,
+		       CASE WHEN c.is_deleted THEN '[deleted]' ELSE c.content END AS content,
+		       c.like_count, c.reply_count, c.is_pinned, c.is_creator_liked, c.is_deleted,
+		       c.created_at, c.updated_at, c.deleted_at
+		FROM comments c
+		WHERE c.video_id = $1 AND c.parent_id IS NULL AND %s
 		ORDER BY is_pinned DESC, %s
 		LIMIT $2 OFFSET $3
-	`, orderBy)
+	`, visibleCommentPredicate, orderBy)
 
 	var comments []*models.Comment
 	if err := r.db.SelectContext(ctx, &comments, query, videoID, limit, offset); err != nil {
@@ -124,20 +134,25 @@ func (r *CommentRepository) GetVideoComments(ctx context.Context, videoID uuid.U
 // GetCommentReplies retrieves replies to a comment
 func (r *CommentRepository) GetCommentReplies(ctx context.Context, commentID uuid.UUID, limit, offset int) ([]*models.Comment, int64, error) {
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM comments WHERE parent_id = $1 AND is_deleted = FALSE`
+	countQuery := fmt.Sprintf(
+		`SELECT COUNT(*) FROM comments c WHERE c.parent_id = $1 AND %s`,
+		visibleCommentPredicate,
+	)
 	var total int64
 	if err := r.db.GetContext(ctx, &total, countQuery, commentID); err != nil {
 		return nil, 0, fmt.Errorf("failed to count replies: %w", err)
 	}
 
-	query := `
-		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
-		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
-		FROM comments 
-		WHERE parent_id = $1 AND is_deleted = FALSE
+	query := fmt.Sprintf(`
+		SELECT c.id, c.video_id, c.user_id, c.parent_id,
+		       CASE WHEN c.is_deleted THEN '[deleted]' ELSE c.content END AS content,
+		       c.like_count, c.reply_count, c.is_pinned, c.is_creator_liked, c.is_deleted,
+		       c.created_at, c.updated_at, c.deleted_at
+		FROM comments c
+		WHERE c.parent_id = $1 AND %s
 		ORDER BY created_at ASC
 		LIMIT $2 OFFSET $3
-	`
+	`, visibleCommentPredicate)
 
 	var replies []*models.Comment
 	if err := r.db.SelectContext(ctx, &replies, query, commentID, limit, offset); err != nil {
@@ -149,7 +164,10 @@ func (r *CommentRepository) GetCommentReplies(ctx context.Context, commentID uui
 
 // GetVideoCommentCount returns the comment count for a video
 func (r *CommentRepository) GetVideoCommentCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
-	query := `SELECT COUNT(*) FROM comments WHERE video_id = $1 AND is_deleted = FALSE`
+	query := fmt.Sprintf(
+		`SELECT COUNT(*) FROM comments c WHERE c.video_id = $1 AND %s`,
+		visibleCommentPredicate,
+	)
 
 	var count int64
 	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
@@ -157,6 +175,33 @@ func (r *CommentRepository) GetVideoCommentCount(ctx context.Context, videoID uu
 	}
 
 	return count, nil
+}
+
+// HasVisibleReplies returns true when a comment has at least one visible reply.
+func (r *CommentRepository) HasVisibleReplies(ctx context.Context, commentID uuid.UUID) (bool, error) {
+	query := `
+		SELECT EXISTS(
+			SELECT 1 FROM comments
+			WHERE parent_id = $1 AND is_deleted = FALSE
+		)
+	`
+	var exists bool
+	if err := r.db.GetContext(ctx, &exists, query, commentID); err != nil {
+		return false, fmt.Errorf("failed to check visible replies: %w", err)
+	}
+	return exists, nil
+}
+
+// Tombstone marks a comment as deleted while preserving it for thread continuity.
+func (r *CommentRepository) Tombstone(ctx context.Context, id uuid.UUID) error {
+	now := time.Now()
+	query := `
+		UPDATE comments
+		SET content = '[deleted]', is_deleted = TRUE, deleted_at = $2, updated_at = $2
+		WHERE id = $1
+	`
+	_, err := r.db.ExecContext(ctx, query, id, now)
+	return err
 }
 
 // GetCommentLikeCount returns the like count for a comment

@@ -260,7 +260,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 		if err != nil {
 			return nil, fmt.Errorf("failed to verify parent comment: %w", err)
 		}
-		if parent == nil || parent.IsDeleted {
+		if parent == nil {
 			return nil, errutil.ErrCommentNotFound
 		}
 		parentUserID = parent.UserID.String()
@@ -297,6 +297,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 				CommentID:        comment.ID.String(),
 				Content:          content,
 				CommentCount:     count,
+				CountDelta:       1,
 				ParentUserID:     parentUserID,
 				MentionedUserIDs: mentionedUserIDs,
 				DisplayName:      displayName,
@@ -463,10 +464,28 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 		return errutil.ErrNotOwner
 	}
 
-	// Delete
-	if err := s.commentRepo.Delete(ctx, commentID); err != nil {
-		return fmt.Errorf("failed to delete comment: %w", err)
+	if comment.IsDeleted {
+		return errutil.ErrCommentDeleted
 	}
+
+	// Tombstone comments that still anchor visible replies; hard-delete only leaf comments.
+	hasVisibleReplies, err := s.commentRepo.HasVisibleReplies(ctx, commentID)
+	if err != nil {
+		return fmt.Errorf("failed to check replies before delete: %w", err)
+	}
+
+	countDelta := int64(-1)
+	if hasVisibleReplies {
+		if err := s.commentRepo.Tombstone(ctx, commentID); err != nil {
+			return fmt.Errorf("failed to tombstone comment: %w", err)
+		}
+		countDelta = 0
+	} else {
+		if err := s.commentRepo.Delete(ctx, commentID); err != nil {
+			return fmt.Errorf("failed to delete comment: %w", err)
+		}
+	}
+
 	// If user has no other non-deleted comments on this video, clear is_commented flag
 	if s.flagsRepo != nil {
 		hasOther, _ := s.commentRepo.HasUserCommented(ctx, userID, comment.VideoID)
@@ -490,6 +509,7 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 				},
 				CommentID:    commentID.String(),
 				CommentCount: count,
+				CountDelta:   countDelta,
 				DisplayName:  displayName,
 				Username:     username,
 				AvatarURL:    avatarURL,
@@ -641,6 +661,32 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 		_ = s.flagsRepo.SetBookmarked(ctx, userID, videoID, newIsBookmarked)
 	}
 	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+
+	// Publish bookmark events so downstream projections can stay in sync.
+	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		go func() {
+			event := kafka.BookmarkEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeBookmarkCreated,
+					UserID:    userID.String(),
+					VideoID:   videoID.String(),
+				},
+				IsBookmarked:  newIsBookmarked,
+				BookmarkCount: count,
+				DisplayName:   displayName,
+				Username:      username,
+				AvatarURL:     avatarURL,
+			}
+			if !newIsBookmarked {
+				event.EventType = kafka.EventTypeBookmarkDeleted
+			}
+			if err := s.kafkaPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish bookmark event", "error", err)
+			}
+		}()
+	}
+
 	return newIsBookmarked, count, nil
 }
 
@@ -653,6 +699,29 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 		_ = s.flagsRepo.SetBookmarked(ctx, userID, videoID, false)
 	}
 	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+
+	// Keep projection consumers consistent for explicit remove calls.
+	if s.kafkaPublisher != nil {
+		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		go func() {
+			event := kafka.BookmarkEvent{
+				BaseEvent: kafka.BaseEvent{
+					EventType: kafka.EventTypeBookmarkDeleted,
+					UserID:    userID.String(),
+					VideoID:   videoID.String(),
+				},
+				IsBookmarked:  false,
+				BookmarkCount: count,
+				DisplayName:   displayName,
+				Username:      username,
+				AvatarURL:     avatarURL,
+			}
+			if err := s.kafkaPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
+				slog.Error("Failed to publish remove bookmark event", "error", err)
+			}
+		}()
+	}
+
 	return count, nil
 }
 

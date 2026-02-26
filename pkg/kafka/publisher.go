@@ -63,17 +63,19 @@ func (p *Publisher) Close() error {
 
 // Event types
 const (
-	EventTypeLikeCreated    = "interaction.like.created"
-	EventTypeLikeDeleted    = "interaction.like.deleted"
-	EventTypeCommentCreated = "interaction.comment.created"
-	EventTypeMentionCreated = "interaction.mention.created"
-	EventTypeReplyCreated   = "interaction.reply.created"
-	EventTypeCommentUpdated = "interaction.comment.updated"
-	EventTypeCommentDeleted = "interaction.comment.deleted"
-	EventTypeShareCreated   = "interaction.share.created"
-	EventTypeViewStarted    = "interaction.view.started"
-	EventTypeViewCompleted  = "interaction.view.completed"
-	EventTypeBehavioral     = "interaction.behavioral"
+	EventTypeLikeCreated     = "interaction.like.created"
+	EventTypeLikeDeleted     = "interaction.like.deleted"
+	EventTypeCommentCreated  = "interaction.comment.created"
+	EventTypeMentionCreated  = "interaction.mention.created"
+	EventTypeReplyCreated    = "interaction.reply.created"
+	EventTypeCommentUpdated  = "interaction.comment.updated"
+	EventTypeCommentDeleted  = "interaction.comment.deleted"
+	EventTypeShareCreated    = "interaction.share.created"
+	EventTypeBookmarkCreated = "interaction.bookmark.created"
+	EventTypeBookmarkDeleted = "interaction.bookmark.deleted"
+	EventTypeViewStarted     = "interaction.view.started"
+	EventTypeViewCompleted   = "interaction.view.completed"
+	EventTypeBehavioral      = "interaction.behavioral"
 )
 
 // BaseEvent contains common event fields
@@ -104,6 +106,7 @@ type CommentEvent struct {
 	ParentUserID     string   `json:"parent_user_id,omitempty"`
 	Content          string   `json:"content,omitempty"` // Only for created events
 	CommentCount     int64    `json:"comment_count"`
+	CountDelta       int64    `json:"count_delta,omitempty"`
 	MentionedUserIDs []string `json:"mentioned_user_ids,omitempty"`
 	DisplayName      string   `json:"display_name,omitempty"`
 	Username         string   `json:"username,omitempty"`
@@ -121,6 +124,17 @@ type ShareEvent struct {
 	Username     string `json:"username,omitempty"`
 	AvatarURL    string `json:"avatar_url,omitempty"`
 	ThumbnailURL string `json:"thumbnail_url,omitempty"`
+}
+
+// BookmarkEvent represents a bookmark add/remove event.
+type BookmarkEvent struct {
+	BaseEvent
+	IsBookmarked  bool   `json:"is_bookmarked"`
+	BookmarkCount int64  `json:"bookmark_count"`
+	DisplayName   string `json:"display_name,omitempty"`
+	Username      string `json:"username,omitempty"`
+	AvatarURL     string `json:"avatar_url,omitempty"`
+	ThumbnailURL  string `json:"thumbnail_url,omitempty"`
 }
 
 // ViewEvent represents a view event
@@ -178,6 +192,19 @@ func (p *Publisher) PublishShareEvent(ctx context.Context, event ShareEvent) err
 	event.Timestamp = time.Now()
 	if event.EventType == "" {
 		event.EventType = EventTypeShareCreated
+	}
+	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+}
+
+// PublishBookmarkEvent publishes a bookmark event.
+func (p *Publisher) PublishBookmarkEvent(ctx context.Context, event BookmarkEvent) error {
+	event.EventID = uuid.New().String()
+	event.Timestamp = time.Now()
+	if event.EventType == "" {
+		event.EventType = EventTypeBookmarkCreated
+		if !event.IsBookmarked {
+			event.EventType = EventTypeBookmarkDeleted
+		}
 	}
 	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
 }

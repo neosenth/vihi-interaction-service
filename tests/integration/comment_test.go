@@ -300,6 +300,73 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_NotOwner() {
 	assert.False(suite.T(), dbComment.IsDeleted)
 }
 
+// TestDeleteComment_WithReplies_TombstonesParent preserves thread continuity.
+func (suite *CommentServiceTestSuite) TestDeleteComment_WithReplies_TombstonesParent() {
+	ctx := context.Background()
+
+	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Parent", nil)
+	require.NoError(suite.T(), err)
+
+	_, err = suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, "Reply 1", &parent.ID)
+	require.NoError(suite.T(), err)
+	_, err = suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, "Reply 2", &parent.ID)
+	require.NoError(suite.T(), err)
+
+	beforeCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), int64(3), beforeCount)
+
+	err = suite.service.DeleteComment(ctx, suite.testUserID, parent.ID)
+	require.NoError(suite.T(), err)
+
+	afterCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), int64(3), afterCount, "tombstoned parent remains visible")
+
+	var dbParent models.Comment
+	err = suite.db.Get(&dbParent,
+		"SELECT is_deleted, content, reply_count FROM comments WHERE id = $1",
+		parent.ID,
+	)
+	require.NoError(suite.T(), err)
+	assert.True(suite.T(), dbParent.IsDeleted, "parent should be tombstoned")
+	assert.Equal(suite.T(), "[deleted]", dbParent.Content, "tombstoned content should be redacted")
+	assert.Equal(suite.T(), int64(2), dbParent.ReplyCount, "reply count should remain unchanged")
+
+	comments, total, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 20, 0)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), int64(1), total, "top-level list should still contain tombstoned parent")
+	require.Len(suite.T(), comments, 1)
+	assert.Equal(suite.T(), parent.ID, comments[0].ID)
+	assert.Equal(suite.T(), "[deleted]", comments[0].Content)
+}
+
+// TestDeleteReply_UpdatesParentReplyCount verifies reply deletion decrements counters.
+func (suite *CommentServiceTestSuite) TestDeleteReply_UpdatesParentReplyCount() {
+	ctx := context.Background()
+
+	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Parent", nil)
+	require.NoError(suite.T(), err)
+	reply, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, "Reply", &parent.ID)
+	require.NoError(suite.T(), err)
+
+	beforeCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), int64(2), beforeCount)
+
+	err = suite.service.DeleteComment(ctx, suite.anotherUserID, reply.ID)
+	require.NoError(suite.T(), err)
+
+	afterCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), int64(1), afterCount)
+
+	var dbParent models.Comment
+	err = suite.db.Get(&dbParent, "SELECT reply_count FROM comments WHERE id = $1", parent.ID)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), int64(0), dbParent.ReplyCount)
+}
+
 // TestGetVideoComments_Success tests fetching comments
 func (suite *CommentServiceTestSuite) TestGetVideoComments_Success() {
 	ctx := context.Background()
