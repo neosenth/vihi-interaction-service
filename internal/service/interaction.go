@@ -448,42 +448,29 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 	return comment, nil
 }
 
-// DeleteComment deletes a comment
-func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentID uuid.UUID) error {
+// DeleteComment deletes/tombstones a comment and returns authoritative counters.
+func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentID uuid.UUID) (int64, int64, error) {
 	// Get comment
 	comment, err := s.commentRepo.GetByID(ctx, commentID)
 	if err != nil {
-		return fmt.Errorf("failed to get comment: %w", err)
+		return 0, 0, fmt.Errorf("failed to get comment: %w", err)
 	}
 	if comment == nil {
-		return errutil.ErrCommentNotFound
+		return 0, 0, errutil.ErrCommentNotFound
 	}
 
 	// Verify ownership
 	if comment.UserID != userID {
-		return errutil.ErrNotOwner
+		return 0, 0, errutil.ErrNotOwner
 	}
 
 	if comment.IsDeleted {
-		return errutil.ErrCommentDeleted
+		return 0, 0, errutil.ErrCommentDeleted
 	}
 
-	// Tombstone comments that still anchor visible replies; hard-delete only leaf comments.
-	hasVisibleReplies, err := s.commentRepo.HasVisibleReplies(ctx, commentID)
+	afterCount, countDelta, err := s.commentRepo.DeleteAndReconcileCounts(ctx, commentID, comment.VideoID)
 	if err != nil {
-		return fmt.Errorf("failed to check replies before delete: %w", err)
-	}
-
-	countDelta := int64(-1)
-	if hasVisibleReplies {
-		if err := s.commentRepo.Tombstone(ctx, commentID); err != nil {
-			return fmt.Errorf("failed to tombstone comment: %w", err)
-		}
-		countDelta = 0
-	} else {
-		if err := s.commentRepo.Delete(ctx, commentID); err != nil {
-			return fmt.Errorf("failed to delete comment: %w", err)
-		}
+		return 0, 0, fmt.Errorf("failed to delete/reconcile comment counts: %w", err)
 	}
 
 	// If user has no other non-deleted comments on this video, clear is_commented flag
@@ -493,9 +480,6 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 			_ = s.flagsRepo.SetCommented(ctx, userID, comment.VideoID, false)
 		}
 	}
-
-	// Get updated count
-	count, _ := s.commentRepo.GetVideoCommentCount(ctx, comment.VideoID)
 
 	// Publish event (if Kafka is configured)
 	if s.kafkaPublisher != nil {
@@ -508,7 +492,7 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 					VideoID:   comment.VideoID.String(),
 				},
 				CommentID:    commentID.String(),
-				CommentCount: count,
+				CommentCount: afterCount,
 				CountDelta:   countDelta,
 				DisplayName:  displayName,
 				Username:     username,
@@ -520,7 +504,7 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 		}()
 	}
 
-	return nil
+	return afterCount, countDelta, nil
 }
 
 // GetVideoComments returns comments for a video
@@ -534,6 +518,11 @@ func (s *InteractionService) GetVideoComments(ctx context.Context, videoID uuid.
 func (s *InteractionService) GetCommentReplies(ctx context.Context, commentID uuid.UUID, limit, offset int) ([]*models.Comment, int64, error) {
 	limit, offset = s.normalizePagination(limit, offset)
 	return s.commentRepo.GetCommentReplies(ctx, commentID, limit, offset)
+}
+
+// GetVideoCommentCount returns visible comment count (top-level + replies).
+func (s *InteractionService) GetVideoCommentCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
+	return s.commentRepo.GetVideoCommentCount(ctx, videoID)
 }
 
 // LikeComment likes a comment (toggle behavior)

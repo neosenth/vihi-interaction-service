@@ -204,6 +204,170 @@ func (r *CommentRepository) Tombstone(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+// ListAncestorIDs returns the parent chain for a comment (direct parent first).
+func (r *CommentRepository) ListAncestorIDs(ctx context.Context, commentID uuid.UUID) ([]uuid.UUID, error) {
+	query := `
+		WITH RECURSIVE ancestors AS (
+			SELECT parent_id
+			FROM comments
+			WHERE id = $1
+			UNION ALL
+			SELECT c.parent_id
+			FROM comments c
+			JOIN ancestors a ON c.id = a.parent_id
+			WHERE a.parent_id IS NOT NULL
+		)
+		SELECT parent_id
+		FROM ancestors
+		WHERE parent_id IS NOT NULL
+	`
+	var ids []uuid.UUID
+	if err := r.db.SelectContext(ctx, &ids, query, commentID); err != nil {
+		return nil, fmt.Errorf("failed to list ancestors: %w", err)
+	}
+	return ids, nil
+}
+
+// RecomputeReplyCount recalculates visible direct replies for a parent comment.
+func (r *CommentRepository) RecomputeReplyCount(ctx context.Context, parentID uuid.UUID) error {
+	query := `
+		UPDATE comments p
+		SET reply_count = (
+			SELECT COUNT(*)
+			FROM comments child
+			WHERE child.parent_id = p.id
+			  AND (
+			    child.is_deleted = FALSE OR EXISTS (
+			      SELECT 1
+			      FROM comments grandchild
+			      WHERE grandchild.parent_id = child.id
+			        AND grandchild.is_deleted = FALSE
+			    )
+			  )
+		),
+		updated_at = NOW()
+		WHERE p.id = $1
+	`
+	if _, err := r.db.ExecContext(ctx, query, parentID); err != nil {
+		return fmt.Errorf("failed to recompute reply_count: %w", err)
+	}
+	return nil
+}
+
+// DeleteAndReconcileCounts applies delete/tombstone mutation and returns authoritative
+// post-delete count + delta using a single repeatable-read transaction.
+func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commentID, videoID uuid.UUID) (int64, int64, error) {
+	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return 0, 0, fmt.Errorf("failed to begin delete transaction: %w", err)
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	// Serialize per-video comment mutations inside this transaction.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, videoID.String()); err != nil {
+		return 0, 0, fmt.Errorf("failed to acquire advisory lock: %w", err)
+	}
+
+	beforeCountQuery := fmt.Sprintf(
+		`SELECT COUNT(*) FROM comments c WHERE c.video_id = $1 AND %s`,
+		visibleCommentPredicate,
+	)
+	var beforeCount int64
+	if err := tx.GetContext(ctx, &beforeCount, beforeCountQuery, videoID); err != nil {
+		return 0, 0, fmt.Errorf("failed to get pre-delete count: %w", err)
+	}
+
+	var hasVisibleReplies bool
+	if err := tx.GetContext(ctx, &hasVisibleReplies, `
+		SELECT EXISTS(
+			SELECT 1 FROM comments
+			WHERE parent_id = $1 AND is_deleted = FALSE
+		)
+	`, commentID); err != nil {
+		return 0, 0, fmt.Errorf("failed to check visible replies: %w", err)
+	}
+
+	now := time.Now()
+	var result sql.Result
+	if hasVisibleReplies {
+		result, err = tx.ExecContext(ctx, `
+			UPDATE comments
+			SET content = '[deleted]', is_deleted = TRUE, deleted_at = $2, updated_at = $2
+			WHERE id = $1 AND is_deleted = FALSE
+		`, commentID, now)
+		if err != nil {
+			return 0, 0, fmt.Errorf("failed to tombstone comment: %w", err)
+		}
+	} else {
+		result, err = tx.ExecContext(ctx, `
+			UPDATE comments
+			SET is_deleted = TRUE, deleted_at = $2, updated_at = $2
+			WHERE id = $1 AND is_deleted = FALSE
+		`, commentID, now)
+		if err != nil {
+			return 0, 0, fmt.Errorf("failed to delete comment: %w", err)
+		}
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return 0, 0, fmt.Errorf("comment already deleted")
+	}
+
+	ancestorQuery := `
+		WITH RECURSIVE ancestors AS (
+			SELECT parent_id
+			FROM comments
+			WHERE id = $1
+			UNION ALL
+			SELECT c.parent_id
+			FROM comments c
+			JOIN ancestors a ON c.id = a.parent_id
+			WHERE a.parent_id IS NOT NULL
+		)
+		SELECT parent_id
+		FROM ancestors
+		WHERE parent_id IS NOT NULL
+	`
+	var ancestorIDs []uuid.UUID
+	if err := tx.SelectContext(ctx, &ancestorIDs, ancestorQuery, commentID); err != nil {
+		return 0, 0, fmt.Errorf("failed to list ancestors: %w", err)
+	}
+	for _, ancestorID := range ancestorIDs {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE comments p
+			SET reply_count = (
+				SELECT COUNT(*)
+				FROM comments child
+				WHERE child.parent_id = p.id
+				  AND (
+				    child.is_deleted = FALSE OR EXISTS (
+				      SELECT 1
+				      FROM comments grandchild
+				      WHERE grandchild.parent_id = child.id
+				        AND grandchild.is_deleted = FALSE
+				    )
+				  )
+			),
+			updated_at = NOW()
+			WHERE p.id = $1
+		`, ancestorID); err != nil {
+			return 0, 0, fmt.Errorf("failed to recompute ancestor reply_count: %w", err)
+		}
+	}
+
+	var afterCount int64
+	if err := tx.GetContext(ctx, &afterCount, beforeCountQuery, videoID); err != nil {
+		return 0, 0, fmt.Errorf("failed to get post-delete count: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("failed to commit delete transaction: %w", err)
+	}
+
+	return afterCount, afterCount - beforeCount, nil
+}
+
 // GetCommentLikeCount returns the like count for a comment
 func (r *CommentRepository) GetCommentLikeCount(ctx context.Context, commentID uuid.UUID) (int64, error) {
 	query := `SELECT like_count FROM comments WHERE id = $1`

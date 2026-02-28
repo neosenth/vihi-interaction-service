@@ -267,7 +267,7 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_Success() {
 	require.NoError(suite.T(), err)
 
 	// Delete comment
-	err = suite.service.DeleteComment(ctx, suite.testUserID, comment.ID)
+	_, _, err = suite.service.DeleteComment(ctx, suite.testUserID, comment.ID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -289,7 +289,7 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_NotOwner() {
 	require.NoError(suite.T(), err)
 
 	// User 2 tries to delete it
-	err = suite.service.DeleteComment(ctx, suite.anotherUserID, comment.ID)
+	_, _, err = suite.service.DeleteComment(ctx, suite.anotherUserID, comment.ID)
 
 	// Assert
 	assert.Error(suite.T(), err)
@@ -316,7 +316,7 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_WithReplies_TombstonesPa
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(3), beforeCount)
 
-	err = suite.service.DeleteComment(ctx, suite.testUserID, parent.ID)
+	_, _, err = suite.service.DeleteComment(ctx, suite.testUserID, parent.ID)
 	require.NoError(suite.T(), err)
 
 	afterCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
@@ -354,7 +354,7 @@ func (suite *CommentServiceTestSuite) TestDeleteReply_UpdatesParentReplyCount() 
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(2), beforeCount)
 
-	err = suite.service.DeleteComment(ctx, suite.anotherUserID, reply.ID)
+	_, _, err = suite.service.DeleteComment(ctx, suite.anotherUserID, reply.ID)
 	require.NoError(suite.T(), err)
 
 	afterCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
@@ -403,7 +403,7 @@ func (suite *CommentServiceTestSuite) TestGetVideoComments_ExcludesDeleted() {
 	_, _ = suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Comment 2", nil)
 
 	// Delete first comment
-	suite.service.DeleteComment(ctx, suite.testUserID, comment1.ID)
+	_, _, _ = suite.service.DeleteComment(ctx, suite.testUserID, comment1.ID)
 
 	// Get comments
 	comments, total, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 20, 0)

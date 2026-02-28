@@ -280,12 +280,15 @@ func (h *InteractionServiceHandler) DeleteComment(
 		return nil, errutil.NewInvalidArgumentError("invalid comment_id")
 	}
 
-	if err := h.svc.DeleteComment(ctx, userID, commentID); err != nil {
+	commentCount, countDelta, err := h.svc.DeleteComment(ctx, userID, commentID)
+	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
 	return connect.NewResponse(&interactionv1.DeleteCommentResponse{
-		Success: true,
+		Success:      true,
+		CommentCount: commentCount,
+		CountDelta:   countDelta,
 	}), nil
 }
 
@@ -304,6 +307,10 @@ func (h *InteractionServiceHandler) GetVideoComments(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
+	totalVisibleCount, err := h.svc.GetVideoCommentCount(ctx, videoID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
 
 	h.attachCommentUsers(ctx, comments)
 
@@ -313,9 +320,10 @@ func (h *InteractionServiceHandler) GetVideoComments(
 	}
 
 	return connect.NewResponse(&interactionv1.GetVideoCommentsResponse{
-		Comments:   protoComments,
-		TotalCount: total,
-		Pagination: paginationResponse(limit, offset, total),
+		Comments:          protoComments,
+		TotalCount:        total,
+		TotalVisibleCount: totalVisibleCount,
+		Pagination:        paginationResponse(limit, offset, total),
 	}), nil
 }
 
@@ -848,6 +856,7 @@ func (h *InteractionServiceHandler) GetVideoInteractionState(
 		IsBookmarked:       state.IsBookmarked,
 		IsFollowingCreator: state.IsFollowingCreator,
 		HasCommented:       state.HasCommented,
+		IsCommented:        state.HasCommented,
 		LikeCount:          state.LikeCount,
 		CommentCount:       state.CommentCount,
 		ShareCount:         state.ShareCount,
@@ -903,6 +912,7 @@ func commentToProto(c *models.Comment) *interactionv1.Comment {
 		IsLiked:        c.IsLiked,
 		IsPinned:       c.IsPinned,
 		IsCreatorLiked: c.IsCreatorLiked,
+		IsDeleted:      c.IsDeleted,
 		CreatedAt:      c.CreatedAt.Unix(),
 		UpdatedAt:      c.UpdatedAt.Unix(),
 	}
