@@ -16,7 +16,7 @@ import (
 
 	"vihi-interaction-service/internal/repository"
 	"vihi-interaction-service/internal/service"
-	"vihi-interaction-service/pkg/kafka"
+	natspkg "vihi-interaction-service/pkg/nats"
 )
 
 // ShareBookmarkTestSuite tests Share and Bookmark functionality
@@ -56,13 +56,13 @@ func (suite *ShareBookmarkTestSuite) SetupSuite() {
 		DB:   1,
 	})
 
-	// Create service (Kafka can be nil for tests)
-	var kafkaPublisher *kafka.Publisher
+	// Create service (NATS publisher can be nil for tests)
+	var natsPublisher *natspkg.Publisher
 
 	suite.service = service.NewInteractionService(
 		service.DefaultConfig(),
 		redisClient,
-		kafkaPublisher,
+		natsPublisher,
 		likeRepo,
 		commentRepo,
 		suite.shareRepo,

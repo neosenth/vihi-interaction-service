@@ -121,7 +121,7 @@ Like a video with toggle behavior - if already liked, it will unlike.
 
 **Business Logic:**
 - Toggle: liked → unliked, unliked → liked
-- Publishes to Kafka topic `ixns.likes`
+- Publishes to NATS subject `ixns.likes`
 - Unique constraint prevents duplicate likes
 
 ---
@@ -152,7 +152,7 @@ Explicitly remove a like from a video.
 
 **Business Logic:**
 - Idempotent - no error if like doesn't exist
-- Publishes unlike event to Kafka
+- Publishes unlike event to NATS
 
 ---
 
@@ -321,7 +321,7 @@ Create a new comment or reply on a video.
 **Business Logic:**
 - Supports nested replies (parent_id)
 - Updates parent's `reply_count` via database trigger
-- Publishes to Kafka topic `ixns.comments`
+- Publishes to NATS subject `ixns.comments`
 
 ---
 
@@ -388,7 +388,7 @@ Delete a comment (soft delete).
 - Soft delete - sets `is_deleted = true`
 - Only owner can delete
 - Updates parent's `reply_count` if it's a reply
-- Publishes delete event to Kafka
+- Publishes delete event to NATS
 
 ---
 
@@ -584,7 +584,7 @@ Record a video share event.
 
 **Business Logic:**
 - Tracks share count per platform
-- Publishes to Kafka topic `ixns.shares`
+- Publishes to NATS subject `ixns.shares`
 - Generates shareable URL
 
 ---
@@ -867,7 +867,7 @@ Start tracking a video view session.
 - Uses Redis for fast deduplication check
 - Falls back to database if Redis unavailable
 - Creates new view record with metrics
-- Publishes to Kafka topic `ixns.views`
+- Publishes to NATS subject `ixns.views`
 
 **Notes:**
 - `is_new_view = false` means view session already exists
@@ -906,7 +906,7 @@ Update watch progress during a view session.
 **Business Logic:**
 - Updates view metrics in real-time
 - Calculates watch percentage if not provided
-- No Kafka event (too high volume)
+- No NATS event (too high volume)
 
 **Notes:**
 - Call periodically during playback (e.g., every 5 seconds)
@@ -954,7 +954,7 @@ Mark a view session as complete and record final metrics.
 **Business Logic:**
 - Records final watch metrics
 - Marks view as completed
-- Publishes completion event to Kafka
+- Publishes completion event to NATS
 - **ML signals**:
   - Replay (strong interest)
   - Skip (<2s = negative signal)
@@ -1017,7 +1017,7 @@ Track a single behavioral event during video playback.
 
 **Business Logic:**
 - Stores in partitioned `video_events` table
-- Publishes to Kafka topic `ixns.events`
+- Publishes to NATS subject `ixns.events`
 - Used for ML behavioral analysis
 - Supports custom metadata (JSONB)
 
@@ -1063,7 +1063,7 @@ Track multiple behavioral events in a single request (more efficient).
 
 **Business Logic:**
 - Batch insert to database (more efficient)
-- Batch publish to Kafka
+- Batch publish to NATS
 - Invalid events are rejected, others accepted
 - Recommended for mobile apps to reduce API calls
 
@@ -1283,7 +1283,7 @@ Standard Connect-RPC error codes:
 
 ---
 
-## Kafka Event Topics
+## NATS Event Subjects
 
 Events published for downstream consumers:
 

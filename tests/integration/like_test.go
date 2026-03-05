@@ -15,7 +15,7 @@ import (
 
 	"vihi-interaction-service/internal/repository"
 	"vihi-interaction-service/internal/service"
-	"vihi-interaction-service/pkg/kafka"
+	natspkg "vihi-interaction-service/pkg/nats"
 )
 
 // LikeServiceTestSuite tests Like functionality with real database
@@ -55,14 +55,14 @@ func (suite *LikeServiceTestSuite) SetupSuite() {
 		DB:   1,
 	})
 
-	// Create Kafka publisher (use nil for tests to avoid Kafka dependency)
-	var kafkaPublisher *kafka.Publisher
+	// Create NATS publisher (use nil for tests to avoid NATS server dependency)
+	var natsPublisher *natspkg.Publisher
 
 	// Create service
 	suite.service = service.NewInteractionService(
 		service.DefaultConfig(),
 		redisClient,
-		kafkaPublisher,
+		natsPublisher,
 		suite.likeRepo,
 		commentRepo,
 		shareRepo,

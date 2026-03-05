@@ -16,7 +16,7 @@ type Config struct {
 	Server      ServerConfig
 	Database    DatabaseConfig
 	Redis       RedisConfig
-	Kafka       KafkaConfig
+	NATS        NATSConfig
 	Service     ServiceConfig
 	UserService UserServiceConfig
 }
@@ -51,10 +51,11 @@ type RedisConfig struct {
 	KeyPrefix        string
 }
 
-// KafkaConfig holds Kafka-related configuration
-type KafkaConfig struct {
-	Brokers      []string
-	TopicEvents  string
+// NATSConfig holds NATS-related configuration
+type NATSConfig struct {
+	Servers      []string
+	AuthToken    string
+	SubjectEvents  string
 	WriteTimeout time.Duration
 	RequiredAcks int
 }
@@ -121,11 +122,12 @@ func Load() (*Config, error) {
 			DB:               getEnvInt("REDIS_DB", 1),
 			KeyPrefix:        getEnv("REDIS_KEY_PREFIX", "interaction-service"),
 		},
-		Kafka: KafkaConfig{
-			Brokers:      getEnvSlice("KAFKA_BROKERS", []string{"localhost:9092"}),
-			TopicEvents:  getEnv("KAFKA_TOPIC_EVENTS", "vihi.interaction.engagement.events.v1"),
-			WriteTimeout: getEnvDuration("KAFKA_WRITE_TIMEOUT", 10*time.Second),
-			RequiredAcks: getEnvInt("KAFKA_REQUIRED_ACKS", -1),
+		NATS: NATSConfig{
+			Servers:      getEnvSlice("NATS_SERVERS", []string{"nats://localhost:4222"}),
+			AuthToken:    getEnv("NATS_AUTH_TOKEN", ""),
+			SubjectEvents:  getEnv("NATS_SUBJECT_EVENTS", "vihi.interaction.engagement.events.v1"),
+			WriteTimeout: getEnvDuration("NATS_PUBLISH_TIMEOUT", 10*time.Second),
+			RequiredAcks: getEnvInt("NATS_REQUIRED_ACKS", -1),
 		},
 		Service: ServiceConfig{
 			MaxCommentLength:    getEnvInt("MAX_COMMENT_LENGTH", 1000),
@@ -174,12 +176,15 @@ func (c *Config) validate() error {
 		return fmt.Errorf("DB_MAX_IDLE_CONNS must be positive")
 	}
 
-	// Kafka Configuration
-	if len(c.Kafka.Brokers) == 0 {
-		return fmt.Errorf("KAFKA_BROKERS is required")
+	// NATS Configuration
+	if len(c.NATS.Servers) == 0 {
+		return fmt.Errorf("NATS_SERVERS is required")
 	}
-	if c.Kafka.TopicEvents == "" {
-		return fmt.Errorf("KAFKA_TOPIC_EVENTS is required")
+	if c.NATS.AuthToken == "" {
+		return fmt.Errorf("NATS_AUTH_TOKEN is required")
+	}
+	if c.NATS.SubjectEvents == "" {
+		return fmt.Errorf("NATS_SUBJECT_EVENTS is required")
 	}
 
 	// Server Configuration

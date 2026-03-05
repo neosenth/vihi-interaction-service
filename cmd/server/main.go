@@ -25,7 +25,7 @@ import (
 	"vihi-interaction-service/internal/middleware"
 	"vihi-interaction-service/internal/repository"
 	"vihi-interaction-service/internal/service"
-	"vihi-interaction-service/pkg/kafka"
+	natspkg "vihi-interaction-service/pkg/nats"
 
 	"git.xsenth.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
 )
@@ -91,18 +91,19 @@ func main() {
 		logger.Info("Connected to Redis")
 	}
 
-	// Initialize Kafka publisher
-	kafkaPublisher, err := kafka.NewPublisher(kafka.PublisherConfig{
-		Brokers:      cfg.Kafka.Brokers,
-		TopicEvents:  cfg.Kafka.TopicEvents,
-		WriteTimeout: cfg.Kafka.WriteTimeout,
-		RequiredAcks: cfg.Kafka.RequiredAcks,
+	// Initialize NATS publisher
+	natsPublisher, err := natspkg.NewPublisher(natspkg.PublisherConfig{
+		Servers:       cfg.NATS.Servers,
+		AuthToken:     cfg.NATS.AuthToken,
+		SubjectEvents: cfg.NATS.SubjectEvents,
+		WriteTimeout:  cfg.NATS.WriteTimeout,
+		RequiredAcks:  cfg.NATS.RequiredAcks,
 	})
 	if err != nil {
-		log.Fatalf("Failed to initialize Kafka publisher: %v", err)
+		log.Fatalf("Failed to initialize NATS publisher: %v", err)
 	}
-	defer kafkaPublisher.Close()
-	logger.Info("Initialized Kafka publisher")
+	defer natsPublisher.Close()
+	logger.Info("Initialized NATS publisher")
 
 	// Initialize repositories
 	likeRepo := repository.NewLikeRepository(db)
@@ -127,7 +128,7 @@ func main() {
 			CommentRateLimit:  cfg.Service.CommentRateLimit,
 		},
 		redisClient,
-		kafkaPublisher,
+		natsPublisher,
 		likeRepo,
 		commentRepo,
 		shareRepo,

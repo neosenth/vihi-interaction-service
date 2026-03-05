@@ -1,64 +1,70 @@
-package kafka
+package nats
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/segmentio/kafka-go"
+	"github.com/nats-io/nats.go"
 )
 
-// PublisherConfig holds Kafka publisher configuration
+// PublisherConfig holds NATS publisher configuration
 type PublisherConfig struct {
-	Brokers      []string
-	TopicEvents  string
+	Servers      []string
+	AuthToken    string
+	SubjectEvents  string
 	WriteTimeout time.Duration
 	RequiredAcks int
 }
 
-// Publisher handles Kafka message publishing
+// Publisher handles NATS message publishing
 type Publisher struct {
-	writers map[string]*kafka.Writer
-	config  PublisherConfig
+	nc     *nats.Conn
+	js     nats.JetStreamContext
+	config PublisherConfig
 }
 
-// NewPublisher creates a new Kafka publisher
+// NewPublisher creates a new NATS publisher
 func NewPublisher(config PublisherConfig) (*Publisher, error) {
-	if len(config.Brokers) == 0 {
-		return nil, fmt.Errorf("no Kafka brokers configured")
+	if len(config.Servers) == 0 {
+		return nil, fmt.Errorf("no NATS servers configured")
+	}
+	natsServers := strings.Join(config.Servers, ",")
+	if strings.TrimSpace(natsServers) == "" {
+		return nil, fmt.Errorf("NATS server URL is empty")
+	}
+	if strings.TrimSpace(config.AuthToken) == "" {
+		return nil, fmt.Errorf("NATS auth token is empty")
 	}
 
-	writer := &kafka.Writer{
-		Addr:         kafka.TCP(config.Brokers...),
-		Topic:        config.TopicEvents,
-		Balancer:     &kafka.LeastBytes{},
-		WriteTimeout: config.WriteTimeout,
-		RequiredAcks: kafka.RequiredAcks(config.RequiredAcks),
-		Async:        true,
+	nc, err := nats.Connect(natsServers, nats.Token(config.AuthToken), nats.Name("vihi-interaction-service-publisher"))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
 	}
-
-	writers := map[string]*kafka.Writer{
-		config.TopicEvents: writer,
+	js, err := nc.JetStream()
+	if err != nil {
+		nc.Close()
+		return nil, fmt.Errorf("failed to create JetStream context: %w", err)
 	}
 
 	return &Publisher{
-		writers: writers,
-		config:  config,
+		nc:     nc,
+		js:     js,
+		config: config,
 	}, nil
 }
 
 // Close closes all writers
 func (p *Publisher) Close() error {
-	var lastErr error
-	for _, w := range p.writers {
-		if err := w.Close(); err != nil {
-			lastErr = err
-		}
+	if p == nil || p.nc == nil {
+		return nil
 	}
-	return lastErr
+	p.nc.Close()
+	return nil
 }
 
 // Event types
@@ -173,7 +179,7 @@ func (p *Publisher) PublishLikeEvent(ctx context.Context, event LikeEvent) error
 			event.EventType = EventTypeLikeDeleted
 		}
 	}
-	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
 }
 
 // PublishCommentEvent publishes a comment event
@@ -183,7 +189,7 @@ func (p *Publisher) PublishCommentEvent(ctx context.Context, event CommentEvent)
 	if event.EventType == "" {
 		event.EventType = EventTypeCommentCreated
 	}
-	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
 }
 
 // PublishShareEvent publishes a share event
@@ -193,7 +199,7 @@ func (p *Publisher) PublishShareEvent(ctx context.Context, event ShareEvent) err
 	if event.EventType == "" {
 		event.EventType = EventTypeShareCreated
 	}
-	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
 }
 
 // PublishBookmarkEvent publishes a bookmark event.
@@ -206,7 +212,7 @@ func (p *Publisher) PublishBookmarkEvent(ctx context.Context, event BookmarkEven
 			event.EventType = EventTypeBookmarkDeleted
 		}
 	}
-	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
 }
 
 // PublishViewEvent publishes a view event
@@ -219,7 +225,7 @@ func (p *Publisher) PublishViewEvent(ctx context.Context, event ViewEvent) error
 			event.EventType = EventTypeViewCompleted
 		}
 	}
-	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
 }
 
 // PublishBehavioralEvent publishes a behavioral event
@@ -229,7 +235,7 @@ func (p *Publisher) PublishBehavioralEvent(ctx context.Context, event Behavioral
 	if event.EventType == "" {
 		event.EventType = EventTypeBehavioral
 	}
-	return p.publish(ctx, p.config.TopicEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
 }
 
 // PublishBehavioralEvents publishes multiple behavioral events
@@ -238,8 +244,7 @@ func (p *Publisher) PublishBehavioralEvents(ctx context.Context, events []Behavi
 		return nil
 	}
 
-	messages := make([]kafka.Message, len(events))
-	for i, event := range events {
+	for _, event := range events {
 		event.EventID = uuid.New().String()
 		event.Timestamp = time.Now()
 		if event.EventType == "" {
@@ -265,35 +270,28 @@ func (p *Publisher) PublishBehavioralEvents(ctx context.Context, events []Behavi
 			continue
 		}
 
-		messages[i] = kafka.Message{
-			Key:   []byte(event.VideoID),
-			Value: ceBytes,
+		msg := &nats.Msg{
+			Subject: p.config.SubjectEvents,
+			Data:    ceBytes,
+			Header: nats.Header{
+				"X-Message-Key": []string{event.VideoID},
+				"Nats-Msg-Id":   []string{event.EventID},
+			},
 		}
-	}
-
-	writer, ok := p.writers[p.config.TopicEvents]
-	if !ok {
-		return fmt.Errorf("writer not found for topic: %s", p.config.TopicEvents)
-	}
-
-	if err := writer.WriteMessages(ctx, messages...); err != nil {
-		slog.Error("Failed to publish batch events",
-			"topic", p.config.TopicEvents,
-			"count", len(events),
-			"error", err)
-		return err
+		if _, err := p.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
+			slog.Error("Failed to publish batch event",
+				"subject", p.config.SubjectEvents,
+				"event_id", event.EventID,
+				"error", err)
+			return err
+		}
 	}
 
 	return nil
 }
 
-// publish sends a message to the specified topic
-func (p *Publisher) publish(ctx context.Context, topic, key, eventType, eventID string, event interface{}) error {
-	writer, ok := p.writers[topic]
-	if !ok {
-		return fmt.Errorf("writer not found for topic: %s", topic)
-	}
-
+// publish sends a message to the specified subject
+func (p *Publisher) publish(ctx context.Context, subject, key, eventType, eventID string, event interface{}) error {
 	dataBytes, err := json.Marshal(event)
 	if err != nil {
 		return fmt.Errorf("failed to marshal event: %w", err)
@@ -313,14 +311,18 @@ func (p *Publisher) publish(ctx context.Context, topic, key, eventType, eventID 
 		return fmt.Errorf("failed to marshal CloudEvent: %w", err)
 	}
 
-	msg := kafka.Message{
-		Key:   []byte(key),
-		Value: value,
+	msg := &nats.Msg{
+		Subject: subject,
+		Data:    value,
+		Header: nats.Header{
+			"X-Message-Key": []string{key},
+			"Nats-Msg-Id":   []string{eventID},
+		},
 	}
 
-	if err := writer.WriteMessages(ctx, msg); err != nil {
+	if _, err := p.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
 		slog.Error("Failed to publish event",
-			"topic", topic,
+			"subject", subject,
 			"key", key,
 			"error", err)
 		return err

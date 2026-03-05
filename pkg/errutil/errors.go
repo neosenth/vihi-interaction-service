@@ -48,7 +48,7 @@ var (
 	ErrInternalError = errors.New("internal server error")
 	ErrDatabaseError = errors.New("database error")
 	ErrCacheError    = errors.New("cache error")
-	ErrKafkaError    = errors.New("message queue error")
+	ErrNATSError     = errors.New("message queue error")
 )
 
 // ToConnectError converts a domain error to a connect error with appropriate code
@@ -107,7 +107,7 @@ func ToConnectError(err error) *connect.Error {
 	case errors.Is(err, ErrInternalError),
 		errors.Is(err, ErrDatabaseError),
 		errors.Is(err, ErrCacheError),
-		errors.Is(err, ErrKafkaError):
+		errors.Is(err, ErrNATSError):
 		return connect.NewError(connect.CodeInternal, err)
 
 	default:

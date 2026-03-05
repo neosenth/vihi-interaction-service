@@ -15,7 +15,7 @@ import (
 	"vihi-interaction-service/internal/models"
 	"vihi-interaction-service/internal/repository"
 	"vihi-interaction-service/internal/service"
-	"vihi-interaction-service/pkg/kafka"
+	natspkg "vihi-interaction-service/pkg/nats"
 )
 
 // ViewTrackingTestSuite is the test suite for view tracking APIs
@@ -54,14 +54,14 @@ func (suite *ViewTrackingTestSuite) SetupSuite() {
 		DB:   1,
 	})
 
-	// Create Kafka publisher (use nil for tests to avoid Kafka dependency)
-	var kafkaPublisher *kafka.Publisher
+	// Create NATS publisher (use nil for tests to avoid NATS server dependency)
+	var natsPublisher *natspkg.Publisher
 
 	// Create service
 	suite.service = service.NewInteractionService(
 		service.DefaultConfig(),
 		suite.redisClient,
-		kafkaPublisher,
+		natsPublisher,
 		likeRepo,
 		commentRepo,
 		shareRepo,

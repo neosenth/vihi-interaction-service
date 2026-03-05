@@ -10,7 +10,7 @@ import (
 
 	"vihi-interaction-service/internal/models"
 	"vihi-interaction-service/pkg/errutil"
-	"vihi-interaction-service/pkg/kafka"
+	natspkg "vihi-interaction-service/pkg/nats"
 )
 
 // View deduplication key format
@@ -111,11 +111,11 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 	}
 
 	// Publish event
-	if s.kafkaPublisher != nil {
+	if s.natsPublisher != nil {
 		go func() {
-			event := kafka.ViewEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeViewStarted,
+			event := natspkg.ViewEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeViewStarted,
 					VideoID:   input.VideoID.String(),
 				},
 				ViewID:    view.ID.String(),
@@ -129,7 +129,7 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 			if input.ReferrerVideoID != nil {
 				event.ReferrerVideoID = input.ReferrerVideoID.String()
 			}
-			if err := s.kafkaPublisher.PublishViewEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishViewEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish view event", "error", err)
 			}
 		}()
@@ -189,11 +189,11 @@ func (s *InteractionService) CompleteViewSession(ctx context.Context, input Comp
 	}
 
 	// Publish completion event
-	if s.kafkaPublisher != nil {
+	if s.natsPublisher != nil {
 		go func() {
-			event := kafka.ViewEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeViewCompleted,
+			event := natspkg.ViewEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeViewCompleted,
 					VideoID:   view.VideoID.String(),
 				},
 				ViewID:          input.ViewID.String(),
@@ -210,7 +210,7 @@ func (s *InteractionService) CompleteViewSession(ctx context.Context, input Comp
 			if view.ViewSource != nil {
 				event.Source = *view.ViewSource
 			}
-			if err := s.kafkaPublisher.PublishViewEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishViewEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish view completion event", "error", err)
 			}
 		}()
@@ -265,11 +265,11 @@ func (s *InteractionService) TrackVideoEvent(ctx context.Context, input TrackVid
 	}
 
 	// Publish behavioral event for ML pipeline
-	if s.kafkaPublisher != nil {
+	if s.natsPublisher != nil {
 		go func() {
-			kafkaEvent := kafka.BehavioralEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeBehavioral,
+			natsEvent := natspkg.BehavioralEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeBehavioral,
 					VideoID:   input.VideoID.String(),
 				},
 				SessionID:       input.SessionID,
@@ -278,12 +278,12 @@ func (s *InteractionService) TrackVideoEvent(ctx context.Context, input TrackVid
 				Metadata:        input.Metadata,
 			}
 			if input.UserID != nil {
-				kafkaEvent.UserID = input.UserID.String()
+				natsEvent.UserID = input.UserID.String()
 			}
 			if input.ViewID != nil {
-				kafkaEvent.ViewID = input.ViewID.String()
+				natsEvent.ViewID = input.ViewID.String()
 			}
-			if err := s.kafkaPublisher.PublishBehavioralEvent(context.Background(), kafkaEvent); err != nil {
+			if err := s.natsPublisher.PublishBehavioralEvent(context.Background(), natsEvent); err != nil {
 				slog.Error("Failed to publish behavioral event", "error", err)
 			}
 		}()
@@ -305,7 +305,7 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 	}
 
 	events := make([]*models.VideoEvent, 0, len(input.Events))
-	kafkaEvents := make([]kafka.BehavioralEvent, 0, len(input.Events))
+	natsEvents := make([]natspkg.BehavioralEvent, 0, len(input.Events))
 	rejected := 0
 
 	for _, e := range input.Events {
@@ -337,10 +337,10 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 
 		events = append(events, event)
 
-		// Prepare Kafka event
-		kafkaEvent := kafka.BehavioralEvent{
-			BaseEvent: kafka.BaseEvent{
-				EventType: kafka.EventTypeBehavioral,
+		// Prepare NATS event
+		natsEvent := natspkg.BehavioralEvent{
+			BaseEvent: natspkg.BaseEvent{
+				EventType: natspkg.EventTypeBehavioral,
 				VideoID:   e.VideoID.String(),
 			},
 			SessionID:       input.SessionID,
@@ -349,12 +349,12 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 			Metadata:        e.Metadata,
 		}
 		if e.UserID != nil {
-			kafkaEvent.UserID = e.UserID.String()
+			natsEvent.UserID = e.UserID.String()
 		}
 		if e.ViewID != nil {
-			kafkaEvent.ViewID = e.ViewID.String()
+			natsEvent.ViewID = e.ViewID.String()
 		}
-		kafkaEvents = append(kafkaEvents, kafkaEvent)
+		natsEvents = append(natsEvents, natsEvent)
 	}
 
 	// Batch insert to database
@@ -363,10 +363,10 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 		return 0, len(input.Events), fmt.Errorf("failed to batch create events: %w", err)
 	}
 
-	// Batch publish to Kafka
-	if s.kafkaPublisher != nil {
+	// Batch publish to NATS
+	if s.natsPublisher != nil {
 		go func() {
-			if err := s.kafkaPublisher.PublishBehavioralEvents(context.Background(), kafkaEvents); err != nil {
+			if err := s.natsPublisher.PublishBehavioralEvents(context.Background(), natsEvents); err != nil {
 				slog.Error("Failed to publish batch behavioral events", "error", err)
 			}
 		}()

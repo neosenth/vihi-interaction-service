@@ -14,7 +14,7 @@ import (
 	"vihi-interaction-service/internal/models"
 	"vihi-interaction-service/internal/repository"
 	"vihi-interaction-service/pkg/errutil"
-	"vihi-interaction-service/pkg/kafka"
+	natspkg "vihi-interaction-service/pkg/nats"
 )
 
 var usernameMentionRegex = regexp.MustCompile(`(?:^|[^a-zA-Z0-9._])@([a-zA-Z0-9._]{3,30})`)
@@ -56,7 +56,7 @@ func DefaultConfig() Config {
 type InteractionService struct {
 	config          Config
 	redis           *redis.Client
-	kafkaPublisher  *kafka.Publisher
+	natsPublisher   *natspkg.Publisher
 	mentionResolver MentionResolver
 
 	likeRepo     *repository.LikeRepository
@@ -74,7 +74,7 @@ type InteractionService struct {
 func NewInteractionService(
 	config Config,
 	redis *redis.Client,
-	kafkaPublisher *kafka.Publisher,
+	natsPublisher *natspkg.Publisher,
 	likeRepo *repository.LikeRepository,
 	commentRepo *repository.CommentRepository,
 	shareRepo *repository.ShareRepository,
@@ -88,7 +88,7 @@ func NewInteractionService(
 	return &InteractionService{
 		config:         config,
 		redis:          redis,
-		kafkaPublisher: kafkaPublisher,
+		natsPublisher:  natsPublisher,
 		likeRepo:       likeRepo,
 		commentRepo:    commentRepo,
 		shareRepo:      shareRepo,
@@ -157,13 +157,13 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 	// Get updated count
 	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
 
-	// Publish event (if Kafka is configured)
-	if s.kafkaPublisher != nil {
+	// Publish event (if NATS is configured)
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.LikeEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeLikeCreated,
+			event := natspkg.LikeEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeLikeCreated,
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
@@ -174,9 +174,9 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 				AvatarURL:   avatarURL,
 			}
 			if !newIsLiked {
-				event.EventType = kafka.EventTypeLikeDeleted
+				event.EventType = natspkg.EventTypeLikeDeleted
 			}
-			if err := s.kafkaPublisher.PublishLikeEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishLikeEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish like event", "error", err)
 			}
 		}()
@@ -196,13 +196,13 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 
 	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
 
-	// Publish event (if Kafka is configured)
-	if s.kafkaPublisher != nil {
+	// Publish event (if NATS is configured)
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.LikeEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeLikeDeleted,
+			event := natspkg.LikeEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeLikeDeleted,
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
@@ -212,7 +212,7 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 				Username:    username,
 				AvatarURL:   avatarURL,
 			}
-			if err := s.kafkaPublisher.PublishLikeEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishLikeEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish unlike event", "error", err)
 			}
 		}()
@@ -283,14 +283,14 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 	// Get comment count for event
 	count, _ := s.commentRepo.GetVideoCommentCount(ctx, videoID)
 
-	// Publish event (if Kafka is configured)
-	if s.kafkaPublisher != nil {
+	// Publish event (if NATS is configured)
+	if s.natsPublisher != nil {
 		mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.CommentEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeCommentCreated,
+			event := natspkg.CommentEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeCommentCreated,
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
@@ -307,20 +307,20 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 			if parentID != nil {
 				event.ParentID = parentID.String()
 			}
-			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishCommentEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish comment event", "error", err)
 			}
 			if parentID != nil {
 				replyEvent := event
-				replyEvent.BaseEvent.EventType = kafka.EventTypeReplyCreated
-				if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), replyEvent); err != nil {
+				replyEvent.BaseEvent.EventType = natspkg.EventTypeReplyCreated
+				if err := s.natsPublisher.PublishCommentEvent(context.Background(), replyEvent); err != nil {
 					slog.Error("Failed to publish reply event", "error", err)
 				}
 			}
 			if len(mentionedUserIDs) > 0 {
 				mentionEvent := event
-				mentionEvent.BaseEvent.EventType = kafka.EventTypeMentionCreated
-				if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), mentionEvent); err != nil {
+				mentionEvent.BaseEvent.EventType = natspkg.EventTypeMentionCreated
+				if err := s.natsPublisher.PublishCommentEvent(context.Background(), mentionEvent); err != nil {
 					slog.Error("Failed to publish mention event", "error", err)
 				}
 			}
@@ -424,13 +424,13 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 
 	comment.Content = content
 
-	// Publish event (if Kafka is configured)
-	if s.kafkaPublisher != nil {
+	// Publish event (if NATS is configured)
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.CommentEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeCommentUpdated,
+			event := natspkg.CommentEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeCommentUpdated,
 					UserID:    userID.String(),
 					VideoID:   comment.VideoID.String(),
 				},
@@ -439,7 +439,7 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 				Username:    username,
 				AvatarURL:   avatarURL,
 			}
-			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishCommentEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish comment update event", "error", err)
 			}
 		}()
@@ -481,13 +481,13 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 		}
 	}
 
-	// Publish event (if Kafka is configured)
-	if s.kafkaPublisher != nil {
+	// Publish event (if NATS is configured)
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.CommentEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeCommentDeleted,
+			event := natspkg.CommentEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeCommentDeleted,
 					UserID:    userID.String(),
 					VideoID:   comment.VideoID.String(),
 				},
@@ -498,7 +498,7 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 				Username:     username,
 				AvatarURL:    avatarURL,
 			}
-			if err := s.kafkaPublisher.PublishCommentEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishCommentEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish comment delete event", "error", err)
 			}
 		}()
@@ -583,13 +583,13 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 
 	count, _ := s.shareRepo.GetVideoShareCount(ctx, videoID)
 
-	// Publish event (if Kafka is configured)
-	if s.kafkaPublisher != nil {
+	// Publish event (if NATS is configured)
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.ShareEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeShareCreated,
+			event := natspkg.ShareEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeShareCreated,
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
@@ -602,7 +602,7 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 			if recipientUserID != nil {
 				event.RecipientID = recipientUserID.String()
 			}
-			if err := s.kafkaPublisher.PublishShareEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishShareEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish share event", "error", err)
 			}
 		}()
@@ -652,12 +652,12 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
 
 	// Publish bookmark events so downstream projections can stay in sync.
-	if s.kafkaPublisher != nil {
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.BookmarkEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeBookmarkCreated,
+			event := natspkg.BookmarkEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeBookmarkCreated,
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
@@ -668,9 +668,9 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 				AvatarURL:     avatarURL,
 			}
 			if !newIsBookmarked {
-				event.EventType = kafka.EventTypeBookmarkDeleted
+				event.EventType = natspkg.EventTypeBookmarkDeleted
 			}
-			if err := s.kafkaPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish bookmark event", "error", err)
 			}
 		}()
@@ -690,12 +690,12 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
 
 	// Keep projection consumers consistent for explicit remove calls.
-	if s.kafkaPublisher != nil {
+	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
 		go func() {
-			event := kafka.BookmarkEvent{
-				BaseEvent: kafka.BaseEvent{
-					EventType: kafka.EventTypeBookmarkDeleted,
+			event := natspkg.BookmarkEvent{
+				BaseEvent: natspkg.BaseEvent{
+					EventType: natspkg.EventTypeBookmarkDeleted,
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
@@ -705,7 +705,7 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 				Username:      username,
 				AvatarURL:     avatarURL,
 			}
-			if err := s.kafkaPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
+			if err := s.natsPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish remove bookmark event", "error", err)
 			}
 		}()

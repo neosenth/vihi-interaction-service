@@ -16,7 +16,7 @@ Interactions service for the Vihi platform. Handles all user interactions with v
 │    └─ Validates requests, converts proto <-> domain        │
 ├─────────────────────────────────────────────────────────────┤
 │  Service Layer                                              │
-│    └─ Business logic, validation, Kafka publishing         │
+│    └─ Business logic, validation, NATS publishing          │
 ├─────────────────────────────────────────────────────────────┤
 │  Repository Layer                                           │
 │    └─ Database operations (PostgreSQL)                      │
@@ -24,7 +24,7 @@ Interactions service for the Vihi platform. Handles all user interactions with v
 │  External Dependencies                                      │
 │    ├─ PostgreSQL (persistent storage)                       │
 │    ├─ Redis (caching, view deduplication)                   │
-│    └─ Kafka (event streaming for ML pipeline)               │
+│    └─ NATS (event streaming for ML pipeline)                │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -63,7 +63,7 @@ Views are deduplicated using a 30-minute session window:
 - Go 1.25.1+
 - PostgreSQL 18+
 - Redis 8+
-- Kafka
+- NATS
 
 ### Setup
 
@@ -102,9 +102,9 @@ The service exposes Connect-RPC endpoints at `http://localhost:8003`:
 - `GET /health` - Liveness check
 - `GET /ready` - Readiness check (includes DB)
 
-## Kafka Topics
+## NATS Subjects
 
-The service publishes events to these topics for downstream consumers:
+The service publishes events to these subjects for downstream consumers:
 
 | Topic | Description |
 |-------|-------------|

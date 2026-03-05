@@ -31,7 +31,7 @@ go test -v ./tests/integration/...
 
 ### End-to-End Tests
 
-E2E tests require the full service stack (PostgreSQL, Redis, Kafka):
+E2E tests require the full service stack (PostgreSQL, Redis, NATS):
 
 ```bash
 go test -v ./tests/e2e/...
