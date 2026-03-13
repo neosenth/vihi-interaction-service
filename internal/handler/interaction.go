@@ -650,6 +650,46 @@ func (h *InteractionServiceHandler) ReportComment(
 	}), nil
 }
 
+func (h *InteractionServiceHandler) ReportUser(
+	ctx context.Context,
+	req *connect.Request[interactionv1.ReportUserRequest],
+) (*connect.Response[interactionv1.ReportUserResponse], error) {
+
+	// Get reporter from auth context
+	reporterID, err := getUserIDFromContext(ctx)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	// Parse reported user ID
+	targetID, err := uuid.Parse(req.Msg.GetUserId())
+	if err != nil {
+		return nil, errutil.NewInvalidArgumentError("invalid user_id")
+	}
+
+	// Convert enum reason -> string
+	reason := reportReasonToString(req.Msg.GetReason())
+
+	// Call service (service will check duplicate + insert)
+	reportID, err := h.svc.ReportUser(
+		ctx,
+		reporterID,
+		targetID,
+		reason,
+		req.Msg.GetDetails(),
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	resp := &interactionv1.ReportUserResponse{
+		Success:  true,
+		ReportId: reportID,
+	}
+
+	return connect.NewResponse(resp), nil
+}
+
 // ==================== VIEW TRACKING ====================
 
 func (h *InteractionServiceHandler) TrackVideoView(
