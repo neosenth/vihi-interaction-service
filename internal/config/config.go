@@ -152,7 +152,8 @@ func Load() (*Config, error) {
 	cfg.Service.InternalEndpoints = map[string]bool{
 		"/interaction.v1.InternalInteractionService/GetUserEngagementProfile":       true, // ML/personalization
 		"/interaction.v1.InternalInteractionService/BatchGetVideoInteractionStates": true, // Performance optimization
-		// NOTE: GetUserLikes and GetUserBookmarks are client-facing (accessible via gateway with auth)
+		"/interaction.v1.InternalInteractionService/GetUserBookmarks":                true, // feed-service GetBookmarkFeed
+		// NOTE: GetUserLikes and GetUserBookmarks (public) are client-facing (accessible via gateway with auth)
 	}
 
 	// Validate required configuration

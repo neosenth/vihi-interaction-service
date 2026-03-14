@@ -120,3 +120,51 @@ func (h *InternalInteractionServiceHandler) BatchGetVideoInteractionStates(
 		States: protoStates,
 	}), nil
 }
+
+// GetUserBookmarks returns bookmarks for a user (internal only). user_id comes from the request.
+// Called by feed-service for GetBookmarkFeed.
+func (h *InternalInteractionServiceHandler) GetUserBookmarks(
+	ctx context.Context,
+	req *connect.Request[interactionv1.GetUserBookmarksInternalRequest],
+) (*connect.Response[interactionv1.GetUserBookmarksResponse], error) {
+	if req.Msg.GetUserId() == "" {
+		return nil, errutil.NewInvalidArgumentError("user_id is required")
+	}
+
+	userID, err := uuid.Parse(req.Msg.GetUserId())
+	if err != nil {
+		return nil, errutil.NewInvalidArgumentError("invalid user_id")
+	}
+
+	var collectionID *uuid.UUID
+	if req.Msg.GetCollectionId() != "" {
+		id, parseErr := uuid.Parse(req.Msg.GetCollectionId())
+		if parseErr == nil {
+			collectionID = &id
+		}
+	}
+
+	limit, offset := paginationFromRequest(req.Msg.GetPagination())
+
+	bookmarks, total, err := h.svc.GetUserBookmarks(ctx, userID, collectionID, limit, offset)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	protoBookmarks := make([]*interactionv1.BookmarkedVideo, len(bookmarks))
+	for i, b := range bookmarks {
+		pb := &interactionv1.BookmarkedVideo{
+			VideoId:      b.VideoID.String(),
+			BookmarkedAt: b.BookmarkedAt.Unix(),
+		}
+		if b.CollectionID != nil {
+			pb.CollectionId = b.CollectionID.String()
+		}
+		protoBookmarks[i] = pb
+	}
+
+	return connect.NewResponse(&interactionv1.GetUserBookmarksResponse{
+		Videos:     protoBookmarks,
+		Pagination: paginationResponse(limit, offset, total),
+	}), nil
+}
