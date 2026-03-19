@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
+	"vihi-interaction-service/internal/client"
 	"vihi-interaction-service/internal/models"
 	"vihi-interaction-service/internal/repository"
 	"vihi-interaction-service/pkg/errutil"
@@ -58,6 +59,7 @@ type InteractionService struct {
 	redis           *redis.Client
 	natsPublisher   *natspkg.Publisher
 	mentionResolver MentionResolver
+	videoClient     *client.VideoClient
 
 	likeRepo     *repository.LikeRepository
 	commentRepo  *repository.CommentRepository
@@ -103,6 +105,24 @@ func NewInteractionService(
 
 func (s *InteractionService) SetMentionResolver(resolver MentionResolver) {
 	s.mentionResolver = resolver
+}
+
+// SetVideoClient registers InternalVideoService for enriching NATS events with video thumbnails.
+func (s *InteractionService) SetVideoClient(c *client.VideoClient) {
+	s.videoClient = c
+}
+
+// videoThumbnailURLForEvent resolves a public CDN thumbnail URL for notification payloads (best-effort).
+func (s *InteractionService) videoThumbnailURLForEvent(ctx context.Context, videoID uuid.UUID) string {
+	if s.videoClient == nil {
+		return ""
+	}
+	u, err := s.videoClient.ThumbnailURL(ctx, videoID.String())
+	if err != nil {
+		slog.Debug("thumbnail lookup for interaction event", "video_id", videoID, "error", err)
+		return ""
+	}
+	return u
 }
 
 func (s *InteractionService) resolveActorMetadata(ctx context.Context, userID uuid.UUID) (displayName string, username string, avatarURL string) {
@@ -160,6 +180,7 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
 		go func() {
 			event := natspkg.LikeEvent{
 				BaseEvent: natspkg.BaseEvent{
@@ -167,11 +188,12 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsLiked:     newIsLiked,
-				LikeCount:   count,
-				DisplayName: displayName,
-				Username:    username,
-				AvatarURL:   avatarURL,
+				IsLiked:      newIsLiked,
+				LikeCount:    count,
+				DisplayName:  displayName,
+				Username:     username,
+				AvatarURL:    avatarURL,
+				ThumbnailURL: thumbURL,
 			}
 			if !newIsLiked {
 				event.EventType = natspkg.EventTypeLikeDeleted
@@ -199,6 +221,7 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
 		go func() {
 			event := natspkg.LikeEvent{
 				BaseEvent: natspkg.BaseEvent{
@@ -206,11 +229,12 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsLiked:     false,
-				LikeCount:   count,
-				DisplayName: displayName,
-				Username:    username,
-				AvatarURL:   avatarURL,
+				IsLiked:      false,
+				LikeCount:    count,
+				DisplayName:  displayName,
+				Username:     username,
+				AvatarURL:    avatarURL,
+				ThumbnailURL: thumbURL,
 			}
 			if err := s.natsPublisher.PublishLikeEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish unlike event", "error", err)
@@ -287,6 +311,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 	if s.natsPublisher != nil {
 		mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
 		go func() {
 			event := natspkg.CommentEvent{
 				BaseEvent: natspkg.BaseEvent{
@@ -303,6 +328,7 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 				DisplayName:      displayName,
 				Username:         username,
 				AvatarURL:        avatarURL,
+				ThumbnailURL:     thumbURL,
 			}
 			if parentID != nil {
 				event.ParentID = parentID.String()
@@ -586,6 +612,7 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
 		go func() {
 			event := natspkg.ShareEvent{
 				BaseEvent: natspkg.BaseEvent{
@@ -593,11 +620,12 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				Platform:    platform,
-				ShareCount:  count,
-				DisplayName: displayName,
-				Username:    username,
-				AvatarURL:   avatarURL,
+				Platform:     platform,
+				ShareCount:   count,
+				DisplayName:  displayName,
+				Username:     username,
+				AvatarURL:    avatarURL,
+				ThumbnailURL: thumbURL,
 			}
 			if recipientUserID != nil {
 				event.RecipientID = recipientUserID.String()
@@ -654,6 +682,7 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 	// Publish bookmark events so downstream projections can stay in sync.
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
 		go func() {
 			event := natspkg.BookmarkEvent{
 				BaseEvent: natspkg.BaseEvent{
@@ -661,11 +690,12 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsBookmarked:  newIsBookmarked,
+				IsBookmarked:   newIsBookmarked,
 				BookmarkCount: count,
 				DisplayName:   displayName,
 				Username:      username,
 				AvatarURL:     avatarURL,
+				ThumbnailURL:  thumbURL,
 			}
 			if !newIsBookmarked {
 				event.EventType = natspkg.EventTypeBookmarkDeleted
@@ -692,6 +722,7 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 	// Keep projection consumers consistent for explicit remove calls.
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
+		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
 		go func() {
 			event := natspkg.BookmarkEvent{
 				BaseEvent: natspkg.BaseEvent{
@@ -699,11 +730,12 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsBookmarked:  false,
+				IsBookmarked:   false,
 				BookmarkCount: count,
 				DisplayName:   displayName,
 				Username:      username,
 				AvatarURL:     avatarURL,
+				ThumbnailURL:  thumbURL,
 			}
 			if err := s.natsPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish remove bookmark event", "error", err)

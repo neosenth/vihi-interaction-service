@@ -148,6 +148,13 @@ func main() {
 		interactionService.SetMentionResolver(userClient)
 	}
 
+	if cfg.VideoService.URL != "" {
+		videoClient := client.NewVideoClient(cfg.VideoService.URL, cfg.VideoService.Timeout)
+		interactionService.SetVideoClient(videoClient)
+		logger.Info("Video service client enabled for NATS notification thumbnails",
+			"url", cfg.VideoService.URL)
+	}
+
 	// Initialize handlers
 	interactionHandler := handler.NewInteractionServiceHandler(interactionService, userClient)
 	internalInteractionHandler := handler.NewInternalInteractionServiceHandler(interactionService)

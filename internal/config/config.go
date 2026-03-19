@@ -18,7 +18,8 @@ type Config struct {
 	Redis       RedisConfig
 	NATS        NATSConfig
 	Service     ServiceConfig
-	UserService UserServiceConfig
+	UserService  UserServiceConfig
+	VideoService VideoServiceConfig
 }
 
 // ServerConfig holds server-related configuration
@@ -90,6 +91,13 @@ type UserServiceConfig struct {
 	CacheTTL time.Duration
 }
 
+// VideoServiceConfig holds Video Service (InternalVideoService) client configuration.
+// Optional: when URL is empty, interaction events omit video thumbnails.
+type VideoServiceConfig struct {
+	URL     string
+	Timeout time.Duration
+}
+
 // Load loads configuration from environment variables
 func Load() (*Config, error) {
 	// Load .env file if it exists
@@ -145,6 +153,10 @@ func Load() (*Config, error) {
 			URL:      getEnv("USER_SERVICE_URL", "http://localhost:8001"),
 			Timeout:  getEnvDuration("USER_SERVICE_TIMEOUT", 5*time.Second),
 			CacheTTL: getEnvDuration("USER_SERVICE_CACHE_TTL", 5*time.Minute),
+		},
+		VideoService: VideoServiceConfig{
+			URL:     strings.TrimSpace(getEnv("VIDEO_SERVICE_URL", "")),
+			Timeout: getEnvDuration("VIDEO_SERVICE_TIMEOUT", 10*time.Second),
 		},
 	}
 
