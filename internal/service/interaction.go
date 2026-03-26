@@ -88,18 +88,18 @@ func NewInteractionService(
 	flagsRepo *repository.InteractionFlagsRepository,
 ) *InteractionService {
 	return &InteractionService{
-		config:         config,
-		redis:          redis,
-		natsPublisher:  natsPublisher,
-		likeRepo:       likeRepo,
-		commentRepo:    commentRepo,
-		shareRepo:      shareRepo,
-		bookmarkRepo:   bookmarkRepo,
-		viewRepo:       viewRepo,
-		eventRepo:      eventRepo,
-		reportRepo:     reportRepo,
-		statsRepo:      statsRepo,
-		flagsRepo:      flagsRepo,
+		config:        config,
+		redis:         redis,
+		natsPublisher: natsPublisher,
+		likeRepo:      likeRepo,
+		commentRepo:   commentRepo,
+		shareRepo:     shareRepo,
+		bookmarkRepo:  bookmarkRepo,
+		viewRepo:      viewRepo,
+		eventRepo:     eventRepo,
+		reportRepo:    reportRepo,
+		statsRepo:     statsRepo,
+		flagsRepo:     flagsRepo,
 	}
 }
 
@@ -690,7 +690,7 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsBookmarked:   newIsBookmarked,
+				IsBookmarked:  newIsBookmarked,
 				BookmarkCount: count,
 				DisplayName:   displayName,
 				Username:      username,
@@ -730,7 +730,7 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 					UserID:    userID.String(),
 					VideoID:   videoID.String(),
 				},
-				IsBookmarked:   false,
+				IsBookmarked:  false,
 				BookmarkCount: count,
 				DisplayName:   displayName,
 				Username:      username,
@@ -761,7 +761,7 @@ func (s *InteractionService) GetUserBookmarks(ctx context.Context, userID uuid.U
 
 // ReportVideo reports a video
 func (s *InteractionService) ReportVideo(ctx context.Context, userID, videoID uuid.UUID, reason string, details string) (string, error) {
-	if err := ValidateReportReason(reason); err != nil {
+	if err := ValidateContentReportReason(reason); err != nil {
 		return "", err
 	}
 
@@ -795,7 +795,7 @@ func (s *InteractionService) ReportVideo(ctx context.Context, userID, videoID uu
 
 // ReportComment reports a comment
 func (s *InteractionService) ReportComment(ctx context.Context, userID, commentID uuid.UUID, reason string, details string) (string, error) {
-	if err := ValidateReportReason(reason); err != nil {
+	if err := ValidateContentReportReason(reason); err != nil {
 		return "", err
 	}
 
@@ -829,7 +829,7 @@ func (s *InteractionService) ReportComment(ctx context.Context, userID, commentI
 
 // ReportUser reports a user
 func (s *InteractionService) ReportUser(ctx context.Context, userID, reportedUserID uuid.UUID, reason string, details string) (string, error) {
-	if err := ValidateReportReason(reason); err != nil {
+	if err := ValidateUserReportReason(reason); err != nil {
 		return "", err
 	}
 

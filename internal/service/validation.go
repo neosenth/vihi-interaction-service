@@ -63,9 +63,17 @@ func ValidateSharePlatform(platform string) error {
 	return nil
 }
 
-// ValidateReportReason validates a report reason
-func ValidateReportReason(reason string) error {
-	if !models.IsValidReportReason(reason) {
+// ValidateContentReportReason validates a video/comment report reason.
+func ValidateContentReportReason(reason string) error {
+	if !models.IsValidContentReportReason(reason) {
+		return errutil.ErrInvalidReportReason
+	}
+	return nil
+}
+
+// ValidateUserReportReason validates a user report reason.
+func ValidateUserReportReason(reason string) error {
+	if !models.IsValidUserReportReason(reason) {
 		return errutil.ErrInvalidReportReason
 	}
 	return nil

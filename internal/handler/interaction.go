@@ -610,7 +610,7 @@ func (h *InteractionServiceHandler) ReportVideo(
 		return nil, errutil.NewInvalidArgumentError("invalid video_id")
 	}
 
-	reason := reportReasonToString(req.Msg.GetReason())
+	reason := contentReportReasonToString(req.Msg.GetReason())
 
 	reportID, err := h.svc.ReportVideo(ctx, userID, videoID, reason, req.Msg.GetDetails())
 	if err != nil {
@@ -637,7 +637,7 @@ func (h *InteractionServiceHandler) ReportComment(
 		return nil, errutil.NewInvalidArgumentError("invalid comment_id")
 	}
 
-	reason := reportReasonToString(req.Msg.GetReason())
+	reason := contentReportReasonToString(req.Msg.GetReason())
 
 	reportID, err := h.svc.ReportComment(ctx, userID, commentID, reason, req.Msg.GetDetails())
 	if err != nil {
@@ -668,7 +668,7 @@ func (h *InteractionServiceHandler) ReportUser(
 	}
 
 	// Convert enum reason -> string
-	reason := reportReasonToString(req.Msg.GetReason())
+	reason := userReportReasonToString(req.Msg.GetReason())
 
 	// Call service (service will check duplicate + insert)
 	reportID, err := h.svc.ReportUser(
@@ -1067,26 +1067,49 @@ func platformToString(p interactionv1.SharePlatform) string {
 	}
 }
 
-func reportReasonToString(r interactionv1.ReportReason) string {
+func contentReportReasonToString(r interactionv1.ContentReportReason) string {
 	switch r {
-	case interactionv1.ReportReason_REPORT_REASON_SPAM:
-		return "spam"
-	case interactionv1.ReportReason_REPORT_REASON_HARASSMENT:
-		return "harassment"
-	case interactionv1.ReportReason_REPORT_REASON_HATE_SPEECH:
-		return "hate_speech"
-	case interactionv1.ReportReason_REPORT_REASON_VIOLENCE:
-		return "violence"
-	case interactionv1.ReportReason_REPORT_REASON_NUDITY:
-		return "nudity"
-	case interactionv1.ReportReason_REPORT_REASON_MISINFORMATION:
-		return "misinformation"
-	case interactionv1.ReportReason_REPORT_REASON_COPYRIGHT:
-		return "copyright"
-	case interactionv1.ReportReason_REPORT_REASON_SELF_HARM:
-		return "self_harm"
-	default:
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_FAKE_OR_MISLEADING:
+		return "fake_or_misleading"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_SCAM_OR_FRAUD_ATTEMPT:
+		return "scam_or_fraud_attempt"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_INAPPROPRIATE_OR_OFFENSIVE_CONTENT:
+		return "inappropriate_or_offensive_content"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_DANGEROUS_OR_ILLEGAL_ACTIVITY:
+		return "dangerous_or_illegal_activity"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_HARASSMENT_OR_ABUSIVE_LANGUAGE:
+		return "harassment_or_abusive_language"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_NUDITY_OR_SEXUAL_ACTIVITY:
+		return "nudity_or_sexual_activity"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_PRIVACY_VIOLATION:
+		return "privacy_violation"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_OTHER:
 		return "other"
+	default:
+		return ""
+	}
+}
+
+func userReportReasonToString(r interactionv1.UserReportReason) string {
+	switch r {
+	case interactionv1.UserReportReason_USER_REPORT_REASON_FAKE:
+		return "fake"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_SCAM:
+		return "scam"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_MISLEADING:
+		return "misleading"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_HARASSMENT:
+		return "harassment"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_SPAM:
+		return "spam"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_ILLEGAL:
+		return "illegal"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_SUSPICIOUS:
+		return "suspicious"
+	case interactionv1.UserReportReason_USER_REPORT_REASON_OTHER:
+		return "other"
+	default:
+		return ""
 	}
 }
 
