@@ -88,10 +88,10 @@ func GetUserIDFromContext(ctx context.Context) string {
 
 // PublicEndpoints lists endpoints that don't require authentication
 var PublicEndpoints = map[string]bool{
-	"/interaction.v1.InteractionService/GetVideoComments":        true,
-	"/interaction.v1.InteractionService/GetCommentReplies":       true,
-	"/interaction.v1.InteractionService/GetVideoShares":          true,
-	"/interaction.v1.InteractionService/GetVideoEngagementStats": true,
+	"/interaction.v1.InteractionService/GetContentComments":        true,
+	"/interaction.v1.InteractionService/GetCommentReplies":         true,
+	"/interaction.v1.InteractionService/GetContentShares":          true,
+	"/interaction.v1.InteractionService/GetContentEngagementStats": true,
 }
 
 // IsPublicEndpoint checks if an endpoint is public

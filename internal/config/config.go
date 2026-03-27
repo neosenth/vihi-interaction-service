@@ -13,13 +13,13 @@ import (
 
 // Config holds the application configuration
 type Config struct {
-	Server      ServerConfig
-	Database    DatabaseConfig
-	Redis       RedisConfig
-	NATS        NATSConfig
-	Service     ServiceConfig
-	UserService  UserServiceConfig
-	VideoService VideoServiceConfig
+	Server         ServerConfig
+	Database       DatabaseConfig
+	Redis          RedisConfig
+	NATS           NATSConfig
+	Service        ServiceConfig
+	UserService    UserServiceConfig
+	ContentService ContentServiceConfig
 }
 
 // ServerConfig holds server-related configuration
@@ -54,11 +54,11 @@ type RedisConfig struct {
 
 // NATSConfig holds NATS-related configuration
 type NATSConfig struct {
-	Servers      []string
-	AuthToken    string
-	SubjectEvents  string
-	WriteTimeout time.Duration
-	RequiredAcks int
+	Servers       []string
+	AuthToken     string
+	SubjectEvents string
+	WriteTimeout  time.Duration
+	RequiredAcks  int
 }
 
 // ServiceConfig holds service-specific configuration
@@ -91,9 +91,8 @@ type UserServiceConfig struct {
 	CacheTTL time.Duration
 }
 
-// VideoServiceConfig holds Video Service (InternalVideoService) client configuration.
-// Optional: when URL is empty, interaction events omit video thumbnails.
-type VideoServiceConfig struct {
+// ContentServiceConfig holds Content Service (InternalContentService) client configuration.
+type ContentServiceConfig struct {
 	URL     string
 	Timeout time.Duration
 }
@@ -131,11 +130,11 @@ func Load() (*Config, error) {
 			KeyPrefix:        getEnv("REDIS_KEY_PREFIX", "interaction-service"),
 		},
 		NATS: NATSConfig{
-			Servers:      getEnvSlice("NATS_SERVERS", []string{"nats://localhost:4222"}),
-			AuthToken:    getEnv("NATS_AUTH_TOKEN", ""),
-			SubjectEvents:  getEnv("NATS_SUBJECT_EVENTS", "vihi.interaction.engagement.events.v1"),
-			WriteTimeout: getEnvDuration("NATS_PUBLISH_TIMEOUT", 10*time.Second),
-			RequiredAcks: getEnvInt("NATS_REQUIRED_ACKS", -1),
+			Servers:       getEnvSlice("NATS_SERVERS", []string{"nats://localhost:4222"}),
+			AuthToken:     getEnv("NATS_AUTH_TOKEN", ""),
+			SubjectEvents: getEnv("NATS_SUBJECT_EVENTS", "vihi.interaction.engagement.events.v1"),
+			WriteTimeout:  getEnvDuration("NATS_PUBLISH_TIMEOUT", 10*time.Second),
+			RequiredAcks:  getEnvInt("NATS_REQUIRED_ACKS", -1),
 		},
 		Service: ServiceConfig{
 			MaxCommentLength:    getEnvInt("MAX_COMMENT_LENGTH", 1000),
@@ -154,17 +153,17 @@ func Load() (*Config, error) {
 			Timeout:  getEnvDuration("USER_SERVICE_TIMEOUT", 5*time.Second),
 			CacheTTL: getEnvDuration("USER_SERVICE_CACHE_TTL", 5*time.Minute),
 		},
-		VideoService: VideoServiceConfig{
-			URL:     strings.TrimSpace(getEnv("VIDEO_SERVICE_URL", "")),
-			Timeout: getEnvDuration("VIDEO_SERVICE_TIMEOUT", 10*time.Second),
+		ContentService: ContentServiceConfig{
+			URL:     strings.TrimSpace(getEnv("CONTENT_SERVICE_URL", "")),
+			Timeout: getEnvDuration("CONTENT_SERVICE_TIMEOUT", 10*time.Second),
 		},
 	}
 
 	// Initialize Internal Endpoints (service-to-service only, NOT accessible via gateway)
 	cfg.Service.InternalEndpoints = map[string]bool{
-		"/interaction.v1.InternalInteractionService/GetUserEngagementProfile":       true, // ML/personalization
-		"/interaction.v1.InternalInteractionService/BatchGetVideoInteractionStates": true, // Performance optimization
-		"/interaction.v1.InternalInteractionService/GetUserBookmarks":                true, // feed-service GetBookmarkFeed
+		"/interaction.v1.InternalInteractionService/GetUserEngagementProfile":         true, // ML/personalization
+		"/interaction.v1.InternalInteractionService/BatchGetContentInteractionStates": true, // Performance optimization
+		"/interaction.v1.InternalInteractionService/GetUserBookmarks":                 true, // feed-service GetBookmarkFeed
 		// NOTE: GetUserLikes and GetUserBookmarks (public) are client-facing (accessible via gateway with auth)
 	}
 
@@ -233,6 +232,9 @@ func (c *Config) validate() error {
 	// User Service Configuration
 	if c.UserService.URL == "" {
 		return fmt.Errorf("USER_SERVICE_URL is required")
+	}
+	if c.ContentService.URL == "" {
+		return fmt.Errorf("CONTENT_SERVICE_URL is required")
 	}
 
 	return nil

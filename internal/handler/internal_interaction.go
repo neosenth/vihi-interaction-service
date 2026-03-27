@@ -65,28 +65,28 @@ func (h *InternalInteractionServiceHandler) GetUserEngagementProfile(
 		PreferredCreators:         profile.PreferredCreators,
 		AvgWatchTimeSeconds:       profile.AvgWatchTimeSeconds,
 		AvgSessionDurationMinutes: profile.AvgSessionDurationMinutes,
-		AvgVideosPerSession:       profile.AvgVideosPerSession,
+		AvgContentsPerSession:     profile.AvgVideosPerSession,
 		LikeRate:                  profile.LikeRate,
 		CommentRate:               profile.CommentRate,
 		ShareRate:                 profile.ShareRate,
 		TotalWatchTimeMs:          profile.TotalWatchTimeMs,
-		TotalVideosWatched:        profile.TotalVideosWatched,
+		TotalContentsWatched:      profile.TotalVideosWatched,
 		TotalLikes:                profile.TotalLikes,
 		TotalComments:             profile.TotalComments,
 		TotalShares:               profile.TotalShares,
 	}), nil
 }
 
-// BatchGetVideoInteractionStates returns interaction states for multiple videos (internal only).
+// BatchGetContentInteractionStates returns interaction states for multiple content items (internal only).
 // Target user ID is passed via X-Target-User-ID header by the calling service (e.g. search-service).
 // We use X-Target-User-ID to avoid conflicting with gateway auth header X-User-ID.
-func (h *InternalInteractionServiceHandler) BatchGetVideoInteractionStates(
+func (h *InternalInteractionServiceHandler) BatchGetContentInteractionStates(
 	ctx context.Context,
-	req *connect.Request[interactionv1.BatchGetVideoInteractionStatesRequest],
-) (*connect.Response[interactionv1.BatchGetVideoInteractionStatesResponse], error) {
+	req *connect.Request[interactionv1.BatchGetContentInteractionStatesRequest],
+) (*connect.Response[interactionv1.BatchGetContentInteractionStatesResponse], error) {
 	userIDStr := req.Header().Get("X-Target-User-ID")
 	if userIDStr == "" {
-		return nil, errutil.NewInvalidArgumentError("X-Target-User-ID header is required for internal BatchGetVideoInteractionStates")
+		return nil, errutil.NewInvalidArgumentError("X-Target-User-ID header is required for internal BatchGetContentInteractionStates")
 	}
 
 	userID, err := uuid.Parse(userIDStr)
@@ -94,21 +94,21 @@ func (h *InternalInteractionServiceHandler) BatchGetVideoInteractionStates(
 		return nil, errutil.NewInvalidArgumentError("invalid X-Target-User-ID")
 	}
 
-	videoIDs := make([]uuid.UUID, 0, len(req.Msg.GetVideoIds()))
-	for _, id := range req.Msg.GetVideoIds() {
+	contentIDs := make([]uuid.UUID, 0, len(req.Msg.GetContentIds()))
+	for _, id := range req.Msg.GetContentIds() {
 		if parsed, err := uuid.Parse(id); err == nil {
-			videoIDs = append(videoIDs, parsed)
+			contentIDs = append(contentIDs, parsed)
 		}
 	}
 
-	states, err := h.svc.BatchGetVideoInteractionStates(ctx, userID, videoIDs)
+	states, err := h.svc.BatchGetContentInteractionStates(ctx, userID, contentIDs)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	protoStates := make(map[string]*interactionv1.VideoInteractionState)
-	for videoID, state := range states {
-		protoStates[videoID.String()] = &interactionv1.VideoInteractionState{
+	protoStates := make(map[string]*interactionv1.ContentInteractionState)
+	for contentID, state := range states {
+		protoStates[contentID.String()] = &interactionv1.ContentInteractionState{
 			IsLiked:            state.IsLiked,
 			IsBookmarked:       state.IsBookmarked,
 			IsFollowingCreator: state.IsFollowingCreator,
@@ -116,7 +116,7 @@ func (h *InternalInteractionServiceHandler) BatchGetVideoInteractionStates(
 		}
 	}
 
-	return connect.NewResponse(&interactionv1.BatchGetVideoInteractionStatesResponse{
+	return connect.NewResponse(&interactionv1.BatchGetContentInteractionStatesResponse{
 		States: protoStates,
 	}), nil
 }
@@ -151,10 +151,10 @@ func (h *InternalInteractionServiceHandler) GetUserBookmarks(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	protoBookmarks := make([]*interactionv1.BookmarkedVideo, len(bookmarks))
+	protoBookmarks := make([]*interactionv1.BookmarkedContent, len(bookmarks))
 	for i, b := range bookmarks {
-		pb := &interactionv1.BookmarkedVideo{
-			VideoId:      b.VideoID.String(),
+		pb := &interactionv1.BookmarkedContent{
+			ContentId:    b.ContentID.String(),
 			BookmarkedAt: b.BookmarkedAt.Unix(),
 		}
 		if b.CollectionID != nil {
@@ -164,7 +164,7 @@ func (h *InternalInteractionServiceHandler) GetUserBookmarks(
 	}
 
 	return connect.NewResponse(&interactionv1.GetUserBookmarksResponse{
-		Videos:     protoBookmarks,
+		Contents:   protoBookmarks,
 		Pagination: paginationResponse(limit, offset, total),
 	}), nil
 }

@@ -24,31 +24,31 @@ func NewViewRepository(db *sqlx.DB) *ViewRepository {
 }
 
 // Create inserts a new view record
-func (r *ViewRepository) Create(ctx context.Context, view *models.VideoView) error {
+func (r *ViewRepository) Create(ctx context.Context, view *models.ContentView) error {
 	if view.ID == uuid.Nil {
 		view.ID = uuid.New()
 	}
 	view.StartedAt = time.Now()
 
 	query := `
-		INSERT INTO video_views (
-			id, video_id, user_id, session_id, view_source, referrer_video_id,
-			watch_time_ms, video_duration_ms, watch_percentage, replay_count, loop_count,
+		INSERT INTO content_views (
+			id, content_id, user_id, session_id, view_source, referrer_content_id,
+			watch_time_ms, media_duration_ms, watch_percentage, replay_count, loop_count,
 			is_sound_on, is_fullscreen, exit_reason, started_at,
 			device_type, app_version, country_code
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18
 		)
-		ON CONFLICT (user_id, video_id, session_id) WHERE user_id IS NOT NULL
+		ON CONFLICT (user_id, content_id, session_id) WHERE user_id IS NOT NULL
 		DO UPDATE SET
-			watch_time_ms = GREATEST(video_views.watch_time_ms, EXCLUDED.watch_time_ms),
-			watch_percentage = GREATEST(video_views.watch_percentage, EXCLUDED.watch_percentage)
+			watch_time_ms = GREATEST(content_views.watch_time_ms, EXCLUDED.watch_time_ms),
+			watch_percentage = GREATEST(content_views.watch_percentage, EXCLUDED.watch_percentage)
 		RETURNING id
 	`
 
 	err := r.db.QueryRowContext(ctx, query,
-		view.ID, view.VideoID, view.UserID, view.SessionID, view.ViewSource, view.ReferrerVideoID,
-		view.WatchTimeMs, view.VideoDurationMs, view.WatchPercentage, view.ReplayCount, view.LoopCount,
+		view.ID, view.ContentID, view.UserID, view.SessionID, view.ViewSource, view.ReferrerContentID,
+		view.WatchTimeMs, view.MediaDurationMs, view.WatchPercentage, view.ReplayCount, view.LoopCount,
 		view.IsSoundOn, view.IsFullscreen, view.ExitReason, view.StartedAt,
 		view.DeviceType, view.AppVersion, view.CountryCode,
 	).Scan(&view.ID)
@@ -61,16 +61,16 @@ func (r *ViewRepository) Create(ctx context.Context, view *models.VideoView) err
 }
 
 // GetByID retrieves a view by ID
-func (r *ViewRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.VideoView, error) {
+func (r *ViewRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.ContentView, error) {
 	query := `
-		SELECT id, video_id, user_id, session_id, view_source, referrer_video_id,
-		       watch_time_ms, video_duration_ms, watch_percentage, replay_count, loop_count,
+		SELECT id, content_id, user_id, session_id, view_source, referrer_content_id,
+		       watch_time_ms, media_duration_ms, watch_percentage, replay_count, loop_count,
 		       is_sound_on, is_fullscreen, exit_reason, started_at, completed_at,
 		       device_type, app_version, country_code
-		FROM video_views WHERE id = $1
+		FROM content_views WHERE id = $1
 	`
 
-	var view models.VideoView
+	var view models.ContentView
 	if err := r.db.GetContext(ctx, &view, query, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -81,23 +81,23 @@ func (r *ViewRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Vid
 	return &view, nil
 }
 
-// GetRecentViewByUserAndVideo checks for a recent view session
-func (r *ViewRepository) GetRecentViewByUserAndVideo(ctx context.Context, userID, videoID uuid.UUID, sessionWindow time.Duration) (*models.VideoView, error) {
+// GetRecentViewByUserAndContent checks for a recent view session
+func (r *ViewRepository) GetRecentViewByUserAndContent(ctx context.Context, userID, contentID uuid.UUID, sessionWindow time.Duration) (*models.ContentView, error) {
 	query := `
-		SELECT id, video_id, user_id, session_id, view_source, referrer_video_id,
-		       watch_time_ms, video_duration_ms, watch_percentage, replay_count, loop_count,
+		SELECT id, content_id, user_id, session_id, view_source, referrer_content_id,
+		       watch_time_ms, media_duration_ms, watch_percentage, replay_count, loop_count,
 		       is_sound_on, is_fullscreen, exit_reason, started_at, completed_at,
 		       device_type, app_version, country_code
-		FROM video_views 
-		WHERE user_id = $1 AND video_id = $2 AND started_at > $3
+		FROM content_views 
+		WHERE user_id = $1 AND content_id = $2 AND started_at > $3
 		ORDER BY started_at DESC
 		LIMIT 1
 	`
 
 	cutoff := time.Now().Add(-sessionWindow)
 
-	var view models.VideoView
-	if err := r.db.GetContext(ctx, &view, query, userID, videoID, cutoff); err != nil {
+	var view models.ContentView
+	if err := r.db.GetContext(ctx, &view, query, userID, contentID, cutoff); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -110,7 +110,7 @@ func (r *ViewRepository) GetRecentViewByUserAndVideo(ctx context.Context, userID
 // UpdateProgress updates the watch progress for a view
 func (r *ViewRepository) UpdateProgress(ctx context.Context, viewID uuid.UUID, watchTimeMs int32, watchPercentage float32, isSoundOn, isFullscreen bool) error {
 	query := `
-		UPDATE video_views SET
+		UPDATE content_views SET
 			watch_time_ms = GREATEST(watch_time_ms, $2),
 			watch_percentage = GREATEST(watch_percentage, $3),
 			is_sound_on = $4,
@@ -126,7 +126,7 @@ func (r *ViewRepository) UpdateProgress(ctx context.Context, viewID uuid.UUID, w
 func (r *ViewRepository) Complete(ctx context.Context, viewID uuid.UUID, watchTimeMs int32, watchPercentage float32, replayCount, loopCount int32, exitReason string) error {
 	now := time.Now()
 	query := `
-		UPDATE video_views SET
+		UPDATE content_views SET
 			watch_time_ms = $2,
 			watch_percentage = $3,
 			replay_count = $4,
@@ -140,32 +140,32 @@ func (r *ViewRepository) Complete(ctx context.Context, viewID uuid.UUID, watchTi
 	return err
 }
 
-// GetVideoViewCount returns the total view count for a video
-func (r *ViewRepository) GetVideoViewCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
-	query := `SELECT COUNT(*) FROM video_views WHERE video_id = $1`
+// GetContentViewCount returns the total view count for a video
+func (r *ViewRepository) GetContentViewCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	query := `SELECT COUNT(*) FROM content_views WHERE content_id = $1`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get view count: %w", err)
 	}
 
 	return count, nil
 }
 
-// GetVideoUniqueViewerCount returns the unique viewer count for a video
-func (r *ViewRepository) GetVideoUniqueViewerCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
-	query := `SELECT COUNT(DISTINCT user_id) FROM video_views WHERE video_id = $1 AND user_id IS NOT NULL`
+// GetContentUniqueViewerCount returns the unique viewer count for a video
+func (r *ViewRepository) GetContentUniqueViewerCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	query := `SELECT COUNT(DISTINCT user_id) FROM content_views WHERE content_id = $1 AND user_id IS NOT NULL`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get unique viewer count: %w", err)
 	}
 
 	return count, nil
 }
 
-// GetVideoViewStats returns aggregate view statistics for a video
-func (r *ViewRepository) GetVideoViewStats(ctx context.Context, videoID uuid.UUID) (*VideoViewStats, error) {
+// GetContentViewStats returns aggregate view statistics for a video
+func (r *ViewRepository) GetContentViewStats(ctx context.Context, contentID uuid.UUID) (*ContentViewStats, error) {
 	query := `
 		SELECT 
 			COUNT(*) as view_count,
@@ -175,20 +175,20 @@ func (r *ViewRepository) GetVideoViewStats(ctx context.Context, videoID uuid.UUI
 			COUNT(*) FILTER (WHERE watch_percentage >= 0.9) as completion_count,
 			COALESCE(SUM(replay_count), 0) as total_replays,
 			COUNT(*) FILTER (WHERE watch_time_ms < 2000) as skip_count
-		FROM video_views 
-		WHERE video_id = $1
+		FROM content_views 
+		WHERE content_id = $1
 	`
 
-	var stats VideoViewStats
-	if err := r.db.GetContext(ctx, &stats, query, videoID); err != nil {
+	var stats ContentViewStats
+	if err := r.db.GetContext(ctx, &stats, query, contentID); err != nil {
 		return nil, fmt.Errorf("failed to get view stats: %w", err)
 	}
 
 	return &stats, nil
 }
 
-// VideoViewStats holds aggregate view statistics
-type VideoViewStats struct {
+// ContentViewStats holds aggregate view statistics
+type ContentViewStats struct {
 	ViewCount          int64   `db:"view_count"`
 	UniqueViewers      int64   `db:"unique_viewers"`
 	TotalWatchTimeMs   int64   `db:"total_watch_time_ms"`
@@ -199,19 +199,19 @@ type VideoViewStats struct {
 }
 
 // GetUserViewHistory returns a user's recent view history
-func (r *ViewRepository) GetUserViewHistory(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*models.VideoView, error) {
+func (r *ViewRepository) GetUserViewHistory(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*models.ContentView, error) {
 	query := `
-		SELECT id, video_id, user_id, session_id, view_source, referrer_video_id,
-		       watch_time_ms, video_duration_ms, watch_percentage, replay_count, loop_count,
+		SELECT id, content_id, user_id, session_id, view_source, referrer_content_id,
+		       watch_time_ms, media_duration_ms, watch_percentage, replay_count, loop_count,
 		       is_sound_on, is_fullscreen, exit_reason, started_at, completed_at,
 		       device_type, app_version, country_code
-		FROM video_views 
+		FROM content_views 
 		WHERE user_id = $1
 		ORDER BY started_at DESC 
 		LIMIT $2 OFFSET $3
 	`
 
-	var views []*models.VideoView
+	var views []*models.ContentView
 	if err := r.db.SelectContext(ctx, &views, query, userID, limit, offset); err != nil {
 		return nil, fmt.Errorf("failed to get user view history: %w", err)
 	}

@@ -6,11 +6,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// VideoLike represents a user's like on a video
-type VideoLike struct {
+// ContentLike represents a user's like on a video
+type ContentLike struct {
 	ID        uuid.UUID `db:"id"`
 	UserID    uuid.UUID `db:"user_id"`
-	VideoID   uuid.UUID `db:"video_id"`
+	ContentID uuid.UUID `db:"content_id"`
 	CreatedAt time.Time `db:"created_at"`
 }
 
@@ -22,8 +22,8 @@ type CommentLike struct {
 	CreatedAt time.Time `db:"created_at"`
 }
 
-// LikedVideo represents a video that a user has liked
-type LikedVideo struct {
-	VideoID uuid.UUID `db:"video_id"`
-	LikedAt time.Time `db:"created_at"`
+// LikedContent represents a video that a user has liked
+type LikedContent struct {
+	ContentID uuid.UUID `db:"content_id"`
+	LikedAt   time.Time `db:"created_at"`
 }

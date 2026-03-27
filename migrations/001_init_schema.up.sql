@@ -10,20 +10,31 @@
 -- LIKES
 -- ============================================================================
 
-CREATE TABLE IF NOT EXISTS video_likes (
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_user WHERE usename = current_user AND usesuper = true) THEN
+        CREATE EXTENSION IF NOT EXISTS pgcrypto;
+    ELSE
+        IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') THEN
+            RAISE NOTICE 'Extension "pgcrypto" not found and user % does not have permissions to create it.', current_user;
+        END IF;
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS content_likes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL,
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     
     -- Ensure one like per user per video
-    CONSTRAINT unique_user_video_like UNIQUE (user_id, video_id)
+    CONSTRAINT unique_user_video_like UNIQUE (user_id, content_id)
 );
 
 -- Indexes for efficient lookups
-CREATE INDEX idx_video_likes_video_id ON video_likes(video_id);
-CREATE INDEX idx_video_likes_user_id ON video_likes(user_id);
-CREATE INDEX idx_video_likes_created_at ON video_likes(created_at DESC);
+CREATE INDEX idx_content_likes_content_id ON content_likes(content_id);
+CREATE INDEX idx_content_likes_user_id ON content_likes(user_id);
+CREATE INDEX idx_content_likes_created_at ON content_likes(created_at DESC);
 
 -- ============================================================================
 -- COMMENTS
@@ -31,7 +42,7 @@ CREATE INDEX idx_video_likes_created_at ON video_likes(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS comments (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     user_id UUID NOT NULL,
     parent_id UUID REFERENCES comments(id) ON DELETE CASCADE,
     content TEXT NOT NULL,
@@ -46,11 +57,11 @@ CREATE TABLE IF NOT EXISTS comments (
 );
 
 -- Indexes for comments
-CREATE INDEX idx_comments_video_id ON comments(video_id) WHERE is_deleted = FALSE;
+CREATE INDEX idx_comments_content_id ON comments(content_id) WHERE is_deleted = FALSE;
 CREATE INDEX idx_comments_user_id ON comments(user_id);
 CREATE INDEX idx_comments_parent_id ON comments(parent_id) WHERE parent_id IS NOT NULL;
-CREATE INDEX idx_comments_video_popular ON comments(video_id, like_count DESC) WHERE is_deleted = FALSE AND parent_id IS NULL;
-CREATE INDEX idx_comments_video_newest ON comments(video_id, created_at DESC) WHERE is_deleted = FALSE AND parent_id IS NULL;
+CREATE INDEX idx_comments_video_popular ON comments(content_id, like_count DESC) WHERE is_deleted = FALSE AND parent_id IS NULL;
+CREATE INDEX idx_comments_video_newest ON comments(content_id, created_at DESC) WHERE is_deleted = FALSE AND parent_id IS NULL;
 
 -- Comment likes
 CREATE TABLE IF NOT EXISTS comment_likes (
@@ -69,19 +80,19 @@ CREATE INDEX idx_comment_likes_user_id ON comment_likes(user_id);
 -- SHARES
 -- ============================================================================
 
-CREATE TABLE IF NOT EXISTS video_shares (
+CREATE TABLE IF NOT EXISTS content_shares (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL,
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     platform VARCHAR(50) NOT NULL,  -- 'internal', 'whatsapp', 'instagram', etc.
     recipient_user_id UUID,         -- For internal shares (DMs)
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
-CREATE INDEX idx_video_shares_video_id ON video_shares(video_id);
-CREATE INDEX idx_video_shares_user_id ON video_shares(user_id);
-CREATE INDEX idx_video_shares_platform ON video_shares(video_id, platform);
-CREATE INDEX idx_video_shares_created_at ON video_shares(created_at DESC);
+CREATE INDEX idx_content_shares_content_id ON content_shares(content_id);
+CREATE INDEX idx_content_shares_user_id ON content_shares(user_id);
+CREATE INDEX idx_content_shares_platform ON content_shares(content_id, platform);
+CREATE INDEX idx_content_shares_created_at ON content_shares(created_at DESC);
 
 -- ============================================================================
 -- BOOKMARKS
@@ -90,15 +101,15 @@ CREATE INDEX idx_video_shares_created_at ON video_shares(created_at DESC);
 CREATE TABLE IF NOT EXISTS bookmarks (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL,
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     collection_id UUID,  -- For organizing into collections (future feature)
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     
-    CONSTRAINT unique_user_video_bookmark UNIQUE (user_id, video_id)
+    CONSTRAINT unique_user_video_bookmark UNIQUE (user_id, content_id)
 );
 
 CREATE INDEX idx_bookmarks_user_id ON bookmarks(user_id);
-CREATE INDEX idx_bookmarks_video_id ON bookmarks(video_id);
+CREATE INDEX idx_bookmarks_content_id ON bookmarks(content_id);
 CREATE INDEX idx_bookmarks_user_created ON bookmarks(user_id, created_at DESC);
 CREATE INDEX idx_bookmarks_collection ON bookmarks(user_id, collection_id) WHERE collection_id IS NOT NULL;
 
@@ -127,17 +138,17 @@ CREATE INDEX idx_reports_reporter ON reports(reporter_user_id);
 -- VIDEO VIEWS
 -- ============================================================================
 
-CREATE TABLE IF NOT EXISTS video_views (
+CREATE TABLE IF NOT EXISTS content_views (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     user_id UUID,                    -- Nullable for anonymous views
     session_id VARCHAR(100) NOT NULL,
     view_source VARCHAR(50),         -- 'fyp', 'following', 'profile', 'search', 'hashtag', 'sound'
-    referrer_video_id UUID,          -- Previous video in feed
+    referrer_content_id UUID,          -- Previous video in feed
     
     -- Watch metrics
     watch_time_ms INTEGER DEFAULT 0,
-    video_duration_ms INTEGER,
+    media_duration_ms INTEGER,
     watch_percentage REAL DEFAULT 0,
     replay_count INTEGER DEFAULT 0,
     loop_count INTEGER DEFAULT 0,
@@ -158,30 +169,30 @@ CREATE TABLE IF NOT EXISTS video_views (
 );
 
 -- Indexes for video views
-CREATE INDEX idx_video_views_video_id ON video_views(video_id);
-CREATE INDEX idx_video_views_user_id ON video_views(user_id) WHERE user_id IS NOT NULL;
-CREATE INDEX idx_video_views_session ON video_views(session_id);
-CREATE INDEX idx_video_views_started_at ON video_views(started_at DESC);
-CREATE INDEX idx_video_views_user_video ON video_views(user_id, video_id, started_at DESC) WHERE user_id IS NOT NULL;
-CREATE INDEX idx_video_views_source ON video_views(view_source, started_at DESC);
+CREATE INDEX idx_content_views_content_id ON content_views(content_id);
+CREATE INDEX idx_content_views_user_id ON content_views(user_id) WHERE user_id IS NOT NULL;
+CREATE INDEX idx_content_views_session ON content_views(session_id);
+CREATE INDEX idx_content_views_started_at ON content_views(started_at DESC);
+CREATE INDEX idx_content_views_user_video ON content_views(user_id, content_id, started_at DESC) WHERE user_id IS NOT NULL;
+CREATE INDEX idx_content_views_source ON content_views(view_source, started_at DESC);
 
 -- Dedupe index for session-based view counting
-CREATE UNIQUE INDEX idx_video_views_dedupe ON video_views(user_id, video_id, session_id) WHERE user_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_content_views_dedupe ON content_views(user_id, content_id, session_id) WHERE user_id IS NOT NULL;
 
 -- ============================================================================
 -- VIDEO EVENTS (Behavioral Tracking)
 -- ============================================================================
 
 -- Using partitioning by time for efficient data management
-CREATE TABLE IF NOT EXISTS video_events (
+CREATE TABLE IF NOT EXISTS content_events (
     id UUID DEFAULT gen_random_uuid(),
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     user_id UUID,
     session_id VARCHAR(100) NOT NULL,
-    view_id UUID REFERENCES video_views(id) ON DELETE SET NULL,
+    view_id UUID REFERENCES content_views(id) ON DELETE SET NULL,
     
     event_type VARCHAR(50) NOT NULL,
-    video_position_ms INTEGER,
+    playback_position_ms INTEGER,
     client_timestamp TIMESTAMP WITH TIME ZONE NOT NULL,
     server_timestamp TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     
@@ -193,29 +204,29 @@ CREATE TABLE IF NOT EXISTS video_events (
 
 -- Create partitions for the current month and next few months
 -- In production, use pg_partman or a cron job to manage partitions
-CREATE TABLE IF NOT EXISTS video_events_2026_01 PARTITION OF video_events
+CREATE TABLE IF NOT EXISTS content_events_2026_01 PARTITION OF content_events
     FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
 
-CREATE TABLE IF NOT EXISTS video_events_2026_02 PARTITION OF video_events
+CREATE TABLE IF NOT EXISTS content_events_2026_02 PARTITION OF content_events
     FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');
 
-CREATE TABLE IF NOT EXISTS video_events_2026_03 PARTITION OF video_events
+CREATE TABLE IF NOT EXISTS content_events_2026_03 PARTITION OF content_events
     FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
 
 -- Indexes for video events
-CREATE INDEX idx_video_events_video_id ON video_events(video_id, server_timestamp DESC);
-CREATE INDEX idx_video_events_user_id ON video_events(user_id, server_timestamp DESC) WHERE user_id IS NOT NULL;
-CREATE INDEX idx_video_events_session ON video_events(session_id, server_timestamp DESC);
-CREATE INDEX idx_video_events_type ON video_events(event_type, server_timestamp DESC);
-CREATE INDEX idx_video_events_view_id ON video_events(view_id) WHERE view_id IS NOT NULL;
+CREATE INDEX idx_content_events_content_id ON content_events(content_id, server_timestamp DESC);
+CREATE INDEX idx_content_events_user_id ON content_events(user_id, server_timestamp DESC) WHERE user_id IS NOT NULL;
+CREATE INDEX idx_content_events_session ON content_events(session_id, server_timestamp DESC);
+CREATE INDEX idx_content_events_type ON content_events(event_type, server_timestamp DESC);
+CREATE INDEX idx_content_events_view_id ON content_events(view_id) WHERE view_id IS NOT NULL;
 
 -- ============================================================================
 -- AGGREGATED STATS TABLES
 -- ============================================================================
 
 -- Video engagement stats (updated periodically by background job)
-CREATE TABLE IF NOT EXISTS video_engagement_stats (
-    video_id UUID PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS content_engagement_stats (
+    content_id UUID PRIMARY KEY,
     view_count BIGINT DEFAULT 0,
     unique_viewers BIGINT DEFAULT 0,
     total_watch_time_ms BIGINT DEFAULT 0,
@@ -265,21 +276,21 @@ CREATE TABLE IF NOT EXISTS user_engagement_profiles (
 );
 
 -- ============================================================================
--- USER VIDEO INTERACTION FLAGS (for fast BatchGetVideoInteractionStates)
+-- USER CONTENT INTERACTION FLAGS (for fast BatchGetContentInteractionStates)
 -- ============================================================================
--- Denormalized flags per (user_id, video_id). Kept in sync on like/bookmark/comment.
+-- Denormalized flags per (user_id, content_id). Kept in sync on like/bookmark/comment.
 
-CREATE TABLE IF NOT EXISTS user_video_interaction_flags (
+CREATE TABLE IF NOT EXISTS user_content_interaction_flags (
     user_id UUID NOT NULL,
-    video_id UUID NOT NULL,
+    content_id UUID NOT NULL,
     is_liked BOOLEAN NOT NULL DEFAULT FALSE,
     is_bookmarked BOOLEAN NOT NULL DEFAULT FALSE,
     is_commented BOOLEAN NOT NULL DEFAULT FALSE,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    PRIMARY KEY (user_id, video_id)
+    PRIMARY KEY (user_id, content_id)
 );
 
-CREATE INDEX idx_user_video_interaction_flags_user_id ON user_video_interaction_flags(user_id);
+CREATE INDEX idx_user_content_interaction_flags_user_id ON user_content_interaction_flags(user_id);
 
 -- ============================================================================
 -- COUNTER CACHE TABLE

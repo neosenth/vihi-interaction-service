@@ -23,13 +23,14 @@ type InteractionServiceHandler struct {
 	userClient UserResolver
 }
 
-// UserResolver resolves user IDs to summaries (e.g. for GetVideoLikes and Comment.User). May be nil.
+// UserResolver resolves user IDs to summaries (e.g. for GetContentLikes and Comment.User). May be nil.
 type UserResolver interface {
 	BatchGetUserSummaries(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]*models.UserSummary, error)
+	GetBlockedUserIDs(ctx context.Context, requesterID uuid.UUID, targetIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 }
 
 // NewInteractionServiceHandler creates a new interaction service handler.
-// userClient is optional; if nil, GetVideoLikes and comments will return user_id only (no UserSummary).
+// userClient is optional; if nil, GetContentLikes and comments will return user_id only (no UserSummary).
 func NewInteractionServiceHandler(svc *service.InteractionService, userClient UserResolver) *InteractionServiceHandler {
 	return &InteractionServiceHandler{svc: svc, userClient: userClient}
 }
@@ -52,96 +53,115 @@ func getUserIDFromContext(ctx context.Context) (uuid.UUID, error) {
 	return userID, nil
 }
 
+func getOptionalUserIDFromContext(ctx context.Context) (uuid.UUID, bool) {
+	userIDStr := middleware.GetUserIDFromContext(ctx)
+	if userIDStr == "" {
+		return uuid.Nil, false
+	}
+	userID, err := uuid.Parse(userIDStr)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return userID, true
+}
+
 // ==================== LIKE OPERATIONS ====================
 
-func (h *InteractionServiceHandler) LikeVideo(
+func (h *InteractionServiceHandler) LikeContent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.LikeVideoRequest],
-) (*connect.Response[interactionv1.LikeVideoResponse], error) {
+	req *connect.Request[interactionv1.LikeContentRequest],
+) (*connect.Response[interactionv1.LikeContentResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	isLiked, likeCount, err := h.svc.LikeVideo(ctx, userID, videoID)
+	isLiked, likeCount, err := h.svc.LikeVideo(ctx, userID, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.LikeVideoResponse{
+	return connect.NewResponse(&interactionv1.LikeContentResponse{
 		IsLiked:   isLiked,
 		LikeCount: likeCount,
 	}), nil
 }
 
-func (h *InteractionServiceHandler) UnlikeVideo(
+func (h *InteractionServiceHandler) UnlikeContent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.UnlikeVideoRequest],
-) (*connect.Response[interactionv1.UnlikeVideoResponse], error) {
+	req *connect.Request[interactionv1.UnlikeContentRequest],
+) (*connect.Response[interactionv1.UnlikeContentResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	likeCount, err := h.svc.UnlikeVideo(ctx, userID, videoID)
+	likeCount, err := h.svc.UnlikeVideo(ctx, userID, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.UnlikeVideoResponse{
+	return connect.NewResponse(&interactionv1.UnlikeContentResponse{
 		Success:   true,
 		LikeCount: likeCount,
 	}), nil
 }
 
-func (h *InteractionServiceHandler) IsVideoLiked(
+func (h *InteractionServiceHandler) IsContentLiked(
 	ctx context.Context,
-	req *connect.Request[interactionv1.IsVideoLikedRequest],
-) (*connect.Response[interactionv1.IsVideoLikedResponse], error) {
+	req *connect.Request[interactionv1.IsContentLikedRequest],
+) (*connect.Response[interactionv1.IsContentLikedResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	isLiked, err := h.svc.IsVideoLiked(ctx, userID, videoID)
+	isLiked, err := h.svc.IsContentLiked(ctx, userID, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.IsVideoLikedResponse{
+	return connect.NewResponse(&interactionv1.IsContentLikedResponse{
 		IsLiked: isLiked,
 	}), nil
 }
 
-func (h *InteractionServiceHandler) GetVideoLikes(
+func (h *InteractionServiceHandler) GetContentLikes(
 	ctx context.Context,
-	req *connect.Request[interactionv1.GetVideoLikesRequest],
-) (*connect.Response[interactionv1.GetVideoLikesResponse], error) {
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	req *connect.Request[interactionv1.GetContentLikesRequest],
+) (*connect.Response[interactionv1.GetContentLikesResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	limit, offset := paginationFromRequest(req.Msg.GetPagination())
 
-	userIDs, total, err := h.svc.GetVideoLikers(ctx, videoID, limit, offset)
+	userIDs, total, err := h.svc.GetContentLikers(ctx, contentID, limit, offset)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
+	}
+	if viewerID, ok := getOptionalUserIDFromContext(ctx); ok {
+		userIDs, err = h.filterBlockedUserIDs(ctx, viewerID, userIDs)
+		if err != nil {
+			return nil, errutil.NewInternalError("failed to resolve blocked users")
+		}
+		total = int64(len(userIDs))
 	}
 
 	users := make([]*interactionv1.UserSummary, len(userIDs))
@@ -160,17 +180,17 @@ func (h *InteractionServiceHandler) GetVideoLikes(
 		}
 	}
 
-	return connect.NewResponse(&interactionv1.GetVideoLikesResponse{
+	return connect.NewResponse(&interactionv1.GetContentLikesResponse{
 		Users:      users,
 		TotalCount: total,
 		Pagination: paginationResponse(limit, offset, total),
 	}), nil
 }
 
-func (h *InteractionServiceHandler) GetUserLikes(
+func (h *InteractionServiceHandler) GetUserLikedContent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.GetUserLikesRequest],
-) (*connect.Response[interactionv1.GetUserLikesResponse], error) {
+	req *connect.Request[interactionv1.GetUserLikedContentRequest],
+) (*connect.Response[interactionv1.GetUserLikedContentResponse], error) {
 	var userID uuid.UUID
 	var err error
 
@@ -193,16 +213,16 @@ func (h *InteractionServiceHandler) GetUserLikes(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	likedVideos := make([]*interactionv1.LikedVideo, len(videos))
+	likedContents := make([]*interactionv1.LikedContent, len(videos))
 	for i, v := range videos {
-		likedVideos[i] = &interactionv1.LikedVideo{
-			VideoId: v.VideoID.String(),
-			LikedAt: v.LikedAt.Unix(),
+		likedContents[i] = &interactionv1.LikedContent{
+			ContentId: v.ContentID.String(),
+			LikedAt:   v.LikedAt.Unix(),
 		}
 	}
 
-	return connect.NewResponse(&interactionv1.GetUserLikesResponse{
-		Videos:     likedVideos,
+	return connect.NewResponse(&interactionv1.GetUserLikedContentResponse{
+		Contents:   likedContents,
 		Pagination: paginationResponse(limit, offset, total),
 	}), nil
 }
@@ -218,9 +238,9 @@ func (h *InteractionServiceHandler) CreateComment(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	var parentID *uuid.UUID
@@ -232,7 +252,7 @@ func (h *InteractionServiceHandler) CreateComment(
 		parentID = &id
 	}
 
-	comment, err := h.svc.CreateComment(ctx, userID, videoID, req.Msg.GetContent(), parentID)
+	comment, err := h.svc.CreateComment(ctx, userID, contentID, req.Msg.GetContent(), parentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
@@ -292,26 +312,34 @@ func (h *InteractionServiceHandler) DeleteComment(
 	}), nil
 }
 
-func (h *InteractionServiceHandler) GetVideoComments(
+func (h *InteractionServiceHandler) GetContentComments(
 	ctx context.Context,
-	req *connect.Request[interactionv1.GetVideoCommentsRequest],
-) (*connect.Response[interactionv1.GetVideoCommentsResponse], error) {
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	req *connect.Request[interactionv1.GetContentCommentsRequest],
+) (*connect.Response[interactionv1.GetContentCommentsResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	limit, offset := paginationFromRequest(req.Msg.GetPagination())
 
-	comments, total, err := h.svc.GetVideoComments(ctx, videoID, req.Msg.GetSortBy(), limit, offset)
+	comments, total, err := h.svc.GetContentComments(ctx, contentID, req.Msg.GetSortBy(), limit, offset)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	totalVisibleCount, err := h.svc.GetVideoCommentCount(ctx, videoID)
+	totalVisibleCount, err := h.svc.GetContentCommentCount(ctx, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
+	if viewerID, ok := getOptionalUserIDFromContext(ctx); ok {
+		comments, err = h.filterBlockedComments(ctx, viewerID, comments)
+		if err != nil {
+			return nil, errutil.NewInternalError("failed to resolve blocked users")
+		}
+		total = int64(len(comments))
+		totalVisibleCount = int64(len(comments))
+	}
 	h.attachCommentUsers(ctx, comments)
 
 	protoComments := make([]*interactionv1.Comment, len(comments))
@@ -319,7 +347,7 @@ func (h *InteractionServiceHandler) GetVideoComments(
 		protoComments[i] = commentToProto(c)
 	}
 
-	return connect.NewResponse(&interactionv1.GetVideoCommentsResponse{
+	return connect.NewResponse(&interactionv1.GetContentCommentsResponse{
 		Comments:          protoComments,
 		TotalCount:        total,
 		TotalVisibleCount: totalVisibleCount,
@@ -341,6 +369,13 @@ func (h *InteractionServiceHandler) GetCommentReplies(
 	replies, total, err := h.svc.GetCommentReplies(ctx, commentID, limit, offset)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
+	}
+	if viewerID, ok := getOptionalUserIDFromContext(ctx); ok {
+		replies, err = h.filterBlockedComments(ctx, viewerID, replies)
+		if err != nil {
+			return nil, errutil.NewInternalError("failed to resolve blocked users")
+		}
+		total = int64(len(replies))
 	}
 
 	h.attachCommentUsers(ctx, replies)
@@ -409,18 +444,18 @@ func (h *InteractionServiceHandler) UnlikeComment(
 
 // ==================== SHARE OPERATIONS ====================
 
-func (h *InteractionServiceHandler) ShareVideo(
+func (h *InteractionServiceHandler) ShareContent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.ShareVideoRequest],
-) (*connect.Response[interactionv1.ShareVideoResponse], error) {
+	req *connect.Request[interactionv1.ShareContentRequest],
+) (*connect.Response[interactionv1.ShareContentResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	platform := platformToString(req.Msg.GetPlatform())
@@ -433,36 +468,36 @@ func (h *InteractionServiceHandler) ShareVideo(
 		}
 	}
 
-	shareCount, err := h.svc.ShareVideo(ctx, userID, videoID, platform, recipientID)
+	shareCount, err := h.svc.ShareVideo(ctx, userID, contentID, platform, recipientID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
 	// Generate share URL (would be configured)
-	shareURL := "https://vihi.app/v/" + videoID.String()
+	shareURL := "https://vihi.app/v/" + contentID.String()
 
-	return connect.NewResponse(&interactionv1.ShareVideoResponse{
+	return connect.NewResponse(&interactionv1.ShareContentResponse{
 		Success:    true,
 		ShareCount: shareCount,
 		ShareUrl:   shareURL,
 	}), nil
 }
 
-func (h *InteractionServiceHandler) GetVideoShares(
+func (h *InteractionServiceHandler) GetContentShares(
 	ctx context.Context,
-	req *connect.Request[interactionv1.GetVideoSharesRequest],
-) (*connect.Response[interactionv1.GetVideoSharesResponse], error) {
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	req *connect.Request[interactionv1.GetContentSharesRequest],
+) (*connect.Response[interactionv1.GetContentSharesResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	stats, err := h.svc.GetVideoShares(ctx, videoID)
+	stats, err := h.svc.GetContentShares(ctx, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.GetVideoSharesResponse{
+	return connect.NewResponse(&interactionv1.GetContentSharesResponse{
 		TotalShares:       stats.TotalShares,
 		PlatformBreakdown: stats.PlatformBreakdown,
 	}), nil
@@ -470,18 +505,18 @@ func (h *InteractionServiceHandler) GetVideoShares(
 
 // ==================== BOOKMARK OPERATIONS ====================
 
-func (h *InteractionServiceHandler) BookmarkVideo(
+func (h *InteractionServiceHandler) BookmarkContent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.BookmarkVideoRequest],
-) (*connect.Response[interactionv1.BookmarkVideoResponse], error) {
+	req *connect.Request[interactionv1.BookmarkContentRequest],
+) (*connect.Response[interactionv1.BookmarkContentResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	var collectionID *uuid.UUID
@@ -492,12 +527,12 @@ func (h *InteractionServiceHandler) BookmarkVideo(
 		}
 	}
 
-	isBookmarked, bookmarkCount, err := h.svc.BookmarkVideo(ctx, userID, videoID, collectionID)
+	isBookmarked, bookmarkCount, err := h.svc.BookmarkVideo(ctx, userID, contentID, collectionID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.BookmarkVideoResponse{
+	return connect.NewResponse(&interactionv1.BookmarkContentResponse{
 		IsBookmarked:  isBookmarked,
 		BookmarkCount: bookmarkCount,
 	}), nil
@@ -512,12 +547,12 @@ func (h *InteractionServiceHandler) RemoveBookmark(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	bookmarkCount, err := h.svc.RemoveBookmark(ctx, userID, videoID)
+	bookmarkCount, err := h.svc.RemoveBookmark(ctx, userID, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
@@ -528,26 +563,26 @@ func (h *InteractionServiceHandler) RemoveBookmark(
 	}), nil
 }
 
-func (h *InteractionServiceHandler) IsVideoBookmarked(
+func (h *InteractionServiceHandler) IsContentBookmarked(
 	ctx context.Context,
-	req *connect.Request[interactionv1.IsVideoBookmarkedRequest],
-) (*connect.Response[interactionv1.IsVideoBookmarkedResponse], error) {
+	req *connect.Request[interactionv1.IsContentBookmarkedRequest],
+) (*connect.Response[interactionv1.IsContentBookmarkedResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	isBookmarked, err := h.svc.IsVideoBookmarked(ctx, userID, videoID)
+	isBookmarked, err := h.svc.IsContentBookmarked(ctx, userID, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.IsVideoBookmarkedResponse{
+	return connect.NewResponse(&interactionv1.IsContentBookmarkedResponse{
 		IsBookmarked: isBookmarked,
 	}), nil
 }
@@ -576,10 +611,10 @@ func (h *InteractionServiceHandler) GetUserBookmarks(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	protoBookmarks := make([]*interactionv1.BookmarkedVideo, len(bookmarks))
+	protoBookmarks := make([]*interactionv1.BookmarkedContent, len(bookmarks))
 	for i, b := range bookmarks {
-		pb := &interactionv1.BookmarkedVideo{
-			VideoId:      b.VideoID.String(),
+		pb := &interactionv1.BookmarkedContent{
+			ContentId:    b.ContentID.String(),
 			BookmarkedAt: b.BookmarkedAt.Unix(),
 		}
 		if b.CollectionID != nil {
@@ -589,35 +624,35 @@ func (h *InteractionServiceHandler) GetUserBookmarks(
 	}
 
 	return connect.NewResponse(&interactionv1.GetUserBookmarksResponse{
-		Videos:     protoBookmarks,
+		Contents:   protoBookmarks,
 		Pagination: paginationResponse(limit, offset, total),
 	}), nil
 }
 
 // ==================== REPORT OPERATIONS ====================
 
-func (h *InteractionServiceHandler) ReportVideo(
+func (h *InteractionServiceHandler) ReportContent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.ReportVideoRequest],
-) (*connect.Response[interactionv1.ReportVideoResponse], error) {
+	req *connect.Request[interactionv1.ReportContentRequest],
+) (*connect.Response[interactionv1.ReportContentResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	reason := contentReportReasonToString(req.Msg.GetReason())
 
-	reportID, err := h.svc.ReportVideo(ctx, userID, videoID, reason, req.Msg.GetDetails())
+	reportID, err := h.svc.ReportVideo(ctx, userID, contentID, reason, req.Msg.GetDetails())
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.ReportVideoResponse{
+	return connect.NewResponse(&interactionv1.ReportContentResponse{
 		Success:  true,
 		ReportId: reportID,
 	}), nil
@@ -692,13 +727,13 @@ func (h *InteractionServiceHandler) ReportUser(
 
 // ==================== VIEW TRACKING ====================
 
-func (h *InteractionServiceHandler) TrackVideoView(
+func (h *InteractionServiceHandler) TrackContentView(
 	ctx context.Context,
-	req *connect.Request[interactionv1.TrackVideoViewRequest],
-) (*connect.Response[interactionv1.TrackVideoViewResponse], error) {
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	req *connect.Request[interactionv1.TrackContentViewRequest],
+) (*connect.Response[interactionv1.TrackContentViewResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	var userID *uuid.UUID
@@ -706,28 +741,28 @@ func (h *InteractionServiceHandler) TrackVideoView(
 		userID = &id
 	}
 
-	var referrerVideoID *uuid.UUID
-	if req.Msg.GetReferrerVideoId() != "" {
-		id, err := uuid.Parse(req.Msg.GetReferrerVideoId())
+	var referrerContentID *uuid.UUID
+	if req.Msg.GetReferrerContentId() != "" {
+		id, err := uuid.Parse(req.Msg.GetReferrerContentId())
 		if err == nil {
-			referrerVideoID = &id
+			referrerContentID = &id
 		}
 	}
 
-	input := service.TrackVideoViewInput{
-		VideoID:         videoID,
-		UserID:          userID,
-		SessionID:       req.Msg.GetSessionId(),
-		Source:          req.Msg.GetSource(),
-		ReferrerVideoID: referrerVideoID,
+	input := service.TrackContentViewInput{
+		ContentID:         contentID,
+		UserID:            userID,
+		SessionID:         req.Msg.GetSessionId(),
+		Source:            req.Msg.GetSource(),
+		ReferrerContentID: referrerContentID,
 	}
 
-	output, err := h.svc.TrackVideoView(ctx, input)
+	output, err := h.svc.TrackContentView(ctx, input)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.TrackVideoViewResponse{
+	return connect.NewResponse(&interactionv1.TrackContentViewResponse{
 		ViewId:    output.ViewID.String(),
 		IsNewView: output.IsNewView,
 	}), nil
@@ -745,7 +780,7 @@ func (h *InteractionServiceHandler) UpdateViewProgress(
 	input := service.UpdateViewProgressInput{
 		ViewID:          viewID,
 		WatchTimeMs:     req.Msg.GetWatchTimeMs(),
-		VideoDurationMs: req.Msg.GetVideoDurationMs(),
+		MediaDurationMs: req.Msg.GetMediaDurationMs(),
 		WatchPercentage: req.Msg.GetWatchPercentage(),
 		IsSoundOn:       req.Msg.GetIsSoundOn(),
 		IsFullscreen:    req.Msg.GetIsFullscreen(),
@@ -789,18 +824,18 @@ func (h *InteractionServiceHandler) CompleteViewSession(
 
 // ==================== BEHAVIORAL EVENT TRACKING ====================
 
-func (h *InteractionServiceHandler) TrackVideoEvent(
+func (h *InteractionServiceHandler) TrackContentEvent(
 	ctx context.Context,
-	req *connect.Request[interactionv1.TrackVideoEventRequest],
-) (*connect.Response[interactionv1.TrackVideoEventResponse], error) {
+	req *connect.Request[interactionv1.TrackContentEventRequest],
+) (*connect.Response[interactionv1.TrackContentEventResponse], error) {
 	event := req.Msg.GetEvent()
 	if event == nil {
 		return nil, errutil.NewInvalidArgumentError("event is required")
 	}
 
-	videoID, err := uuid.Parse(event.GetVideoId())
+	contentID, err := uuid.Parse(event.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
 	var userID *uuid.UUID
@@ -808,21 +843,21 @@ func (h *InteractionServiceHandler) TrackVideoEvent(
 		userID = &id
 	}
 
-	input := service.TrackVideoEventInput{
-		VideoID:         videoID,
-		UserID:          userID,
-		SessionID:       req.Msg.GetSessionId(),
-		EventType:       eventTypeToString(event.GetEventType()),
-		VideoPositionMs: event.GetVideoPositionMs(),
-		ClientTimestamp: time.UnixMilli(event.GetTimestamp()),
-		Metadata:        event.GetMetadata(),
+	input := service.TrackContentEventInput{
+		ContentID:          contentID,
+		UserID:             userID,
+		SessionID:          req.Msg.GetSessionId(),
+		EventType:          eventTypeToString(event.GetEventType()),
+		PlaybackPositionMs: event.GetPlaybackPositionMs(),
+		ClientTimestamp:    time.UnixMilli(event.GetTimestamp()),
+		Metadata:           event.GetMetadata(),
 	}
 
-	if err := h.svc.TrackVideoEvent(ctx, input); err != nil {
+	if err := h.svc.TrackContentEvent(ctx, input); err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.TrackVideoEventResponse{
+	return connect.NewResponse(&interactionv1.TrackContentEventResponse{
 		Success: true,
 	}), nil
 }
@@ -836,21 +871,21 @@ func (h *InteractionServiceHandler) BatchTrackEvents(
 		userID = &id
 	}
 
-	events := make([]service.TrackVideoEventInput, 0, len(req.Msg.GetEvents()))
+	events := make([]service.TrackContentEventInput, 0, len(req.Msg.GetEvents()))
 	for _, e := range req.Msg.GetEvents() {
-		videoID, err := uuid.Parse(e.GetVideoId())
+		contentID, err := uuid.Parse(e.GetContentId())
 		if err != nil {
 			continue
 		}
 
-		events = append(events, service.TrackVideoEventInput{
-			VideoID:         videoID,
-			UserID:          userID,
-			SessionID:       req.Msg.GetSessionId(),
-			EventType:       eventTypeToString(e.GetEventType()),
-			VideoPositionMs: e.GetVideoPositionMs(),
-			ClientTimestamp: time.UnixMilli(e.GetTimestamp()),
-			Metadata:        e.GetMetadata(),
+		events = append(events, service.TrackContentEventInput{
+			ContentID:          contentID,
+			UserID:             userID,
+			SessionID:          req.Msg.GetSessionId(),
+			EventType:          eventTypeToString(e.GetEventType()),
+			PlaybackPositionMs: e.GetPlaybackPositionMs(),
+			ClientTimestamp:    time.UnixMilli(e.GetTimestamp()),
+			Metadata:           e.GetMetadata(),
 		})
 	}
 
@@ -872,26 +907,26 @@ func (h *InteractionServiceHandler) BatchTrackEvents(
 
 // ==================== ANALYTICS ====================
 
-func (h *InteractionServiceHandler) GetVideoInteractionState(
+func (h *InteractionServiceHandler) GetContentInteractionState(
 	ctx context.Context,
-	req *connect.Request[interactionv1.GetVideoInteractionStateRequest],
-) (*connect.Response[interactionv1.GetVideoInteractionStateResponse], error) {
+	req *connect.Request[interactionv1.GetContentInteractionStateRequest],
+) (*connect.Response[interactionv1.GetContentInteractionStateResponse], error) {
 	userID, err := getUserIDFromContext(ctx)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	state, err := h.svc.GetVideoInteractionState(ctx, userID, videoID)
+	state, err := h.svc.GetContentInteractionState(ctx, userID, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.GetVideoInteractionStateResponse{
+	return connect.NewResponse(&interactionv1.GetContentInteractionStateResponse{
 		IsLiked:            state.IsLiked,
 		IsBookmarked:       state.IsBookmarked,
 		IsFollowingCreator: state.IsFollowingCreator,
@@ -905,21 +940,21 @@ func (h *InteractionServiceHandler) GetVideoInteractionState(
 	}), nil
 }
 
-func (h *InteractionServiceHandler) GetVideoEngagementStats(
+func (h *InteractionServiceHandler) GetContentEngagementStats(
 	ctx context.Context,
-	req *connect.Request[interactionv1.GetVideoEngagementStatsRequest],
-) (*connect.Response[interactionv1.GetVideoEngagementStatsResponse], error) {
-	videoID, err := uuid.Parse(req.Msg.GetVideoId())
+	req *connect.Request[interactionv1.GetContentEngagementStatsRequest],
+) (*connect.Response[interactionv1.GetContentEngagementStatsResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
-		return nil, errutil.NewInvalidArgumentError("invalid video_id")
+		return nil, errutil.NewInvalidArgumentError("invalid content_id")
 	}
 
-	stats, err := h.svc.GetVideoEngagementStats(ctx, videoID)
+	stats, err := h.svc.GetContentEngagementStats(ctx, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&interactionv1.GetVideoEngagementStatsResponse{
+	return connect.NewResponse(&interactionv1.GetContentEngagementStatsResponse{
 		ViewCount:          stats.ViewCount,
 		UniqueViewers:      stats.UniqueViewers,
 		AvgWatchPercentage: stats.AvgWatchPercentage,
@@ -944,7 +979,7 @@ func commentToProto(c *models.Comment) *interactionv1.Comment {
 
 	proto := &interactionv1.Comment{
 		Id:             c.ID.String(),
-		VideoId:        c.VideoID.String(),
+		ContentId:      c.ContentID.String(),
 		UserId:         c.UserID.String(),
 		Content:        c.Content,
 		LikeCount:      c.LikeCount,
@@ -1003,6 +1038,58 @@ func (h *InteractionServiceHandler) attachCommentUsers(ctx context.Context, comm
 			c.User = s
 		}
 	}
+}
+
+func (h *InteractionServiceHandler) filterBlockedUserIDs(ctx context.Context, viewerID uuid.UUID, userIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if h.userClient == nil || viewerID == uuid.Nil || len(userIDs) == 0 {
+		return userIDs, nil
+	}
+	blockedMap, err := h.userClient.GetBlockedUserIDs(ctx, viewerID, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(blockedMap) == 0 {
+		return userIDs, nil
+	}
+	filtered := make([]uuid.UUID, 0, len(userIDs))
+	for _, userID := range userIDs {
+		if blockedMap[userID] {
+			continue
+		}
+		filtered = append(filtered, userID)
+	}
+	return filtered, nil
+}
+
+func (h *InteractionServiceHandler) filterBlockedComments(ctx context.Context, viewerID uuid.UUID, comments []*models.Comment) ([]*models.Comment, error) {
+	if h.userClient == nil || viewerID == uuid.Nil || len(comments) == 0 {
+		return comments, nil
+	}
+	userIDs := make([]uuid.UUID, 0, len(comments))
+	for _, comment := range comments {
+		if comment == nil || comment.UserID == uuid.Nil {
+			continue
+		}
+		userIDs = append(userIDs, comment.UserID)
+	}
+	blockedMap, err := h.userClient.GetBlockedUserIDs(ctx, viewerID, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(blockedMap) == 0 {
+		return comments, nil
+	}
+	filtered := make([]*models.Comment, 0, len(comments))
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		if blockedMap[comment.UserID] {
+			continue
+		}
+		filtered = append(filtered, comment)
+	}
+	return filtered, nil
 }
 
 func paginationFromRequest(p *commonv1.PaginationRequest) (int, int) {
@@ -1113,60 +1200,60 @@ func userReportReasonToString(r interactionv1.UserReportReason) string {
 	}
 }
 
-func exitReasonToString(r interactionv1.VideoExitReason) string {
+func exitReasonToString(r interactionv1.ContentExitReason) string {
 	switch r {
-	case interactionv1.VideoExitReason_VIDEO_EXIT_REASON_SCROLL_NEXT:
+	case interactionv1.ContentExitReason_CONTENT_EXIT_REASON_SCROLL_NEXT:
 		return "scroll_next"
-	case interactionv1.VideoExitReason_VIDEO_EXIT_REASON_SCROLL_PREV:
+	case interactionv1.ContentExitReason_CONTENT_EXIT_REASON_SCROLL_PREV:
 		return "scroll_prev"
-	case interactionv1.VideoExitReason_VIDEO_EXIT_REASON_BACK:
+	case interactionv1.ContentExitReason_CONTENT_EXIT_REASON_BACK:
 		return "back"
-	case interactionv1.VideoExitReason_VIDEO_EXIT_REASON_PROFILE_TAP:
+	case interactionv1.ContentExitReason_CONTENT_EXIT_REASON_PROFILE_TAP:
 		return "profile_tap"
-	case interactionv1.VideoExitReason_VIDEO_EXIT_REASON_EXTERNAL:
+	case interactionv1.ContentExitReason_CONTENT_EXIT_REASON_EXTERNAL:
 		return "external"
-	case interactionv1.VideoExitReason_VIDEO_EXIT_REASON_APP_BACKGROUND:
+	case interactionv1.ContentExitReason_CONTENT_EXIT_REASON_APP_BACKGROUND:
 		return "app_background"
 	default:
 		return "other"
 	}
 }
 
-func eventTypeToString(e interactionv1.VideoEventType) string {
+func eventTypeToString(e interactionv1.ContentEventType) string {
 	switch e {
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_PLAY:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_PLAY:
 		return "play"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_PAUSE:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_PAUSE:
 		return "pause"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_RESUME:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_RESUME:
 		return "resume"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_SEEK:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_SEEK:
 		return "seek"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_REPLAY:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_REPLAY:
 		return "replay"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_SKIP:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_SKIP:
 		return "skip"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_COMPLETE:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_COMPLETE:
 		return "complete"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_SOUND_ON:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_SOUND_ON:
 		return "sound_on"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_SOUND_OFF:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_SOUND_OFF:
 		return "sound_off"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_FULLSCREEN_ENTER:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_FULLSCREEN_ENTER:
 		return "fullscreen_enter"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_FULLSCREEN_EXIT:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_FULLSCREEN_EXIT:
 		return "fullscreen_exit"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_SHARE_INTENT:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_SHARE_INTENT:
 		return "share_intent"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_COMMENT_OPEN:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_COMMENT_OPEN:
 		return "comment_open"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_PROFILE_TAP:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_PROFILE_TAP:
 		return "profile_tap"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_HASHTAG_TAP:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_HASHTAG_TAP:
 		return "hashtag_tap"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_SOUND_TAP:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_SOUND_TAP:
 		return "sound_tap"
-	case interactionv1.VideoEventType_VIDEO_EVENT_TYPE_LOOP:
+	case interactionv1.ContentEventType_CONTENT_EVENT_TYPE_LOOP:
 		return "loop"
 	default:
 		return "unknown"

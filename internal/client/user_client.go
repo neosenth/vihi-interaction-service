@@ -36,7 +36,7 @@ func NewUserClient(baseURL string, timeout time.Duration) *UserClient {
 	return &UserClient{client: client, timeout: timeout}
 }
 
-// BatchGetUserSummaries returns user summaries for the given IDs (e.g. for GetVideoLikes, Comment.User).
+// BatchGetUserSummaries returns user summaries for the given IDs (e.g. for GetContentLikes, Comment.User).
 // Missing or invalid IDs are omitted from the map.
 func (c *UserClient) BatchGetUserSummaries(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]*models.UserSummary, error) {
 	if len(userIDs) == 0 {
@@ -123,4 +123,47 @@ func (c *UserClient) ResolveMentionedUserIDs(ctx context.Context, usernames []st
 		return strings.Compare(a.String(), b.String())
 	})
 	return slices.Compact(ids), nil
+}
+
+func (c *UserClient) GetBlockedUserIDs(ctx context.Context, requesterID uuid.UUID, targetIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if requesterID == uuid.Nil || len(targetIDs) == 0 {
+		return map[uuid.UUID]bool{}, nil
+	}
+	ids := make([]string, 0, len(targetIDs))
+	seen := make(map[string]struct{}, len(targetIDs))
+	for _, id := range targetIDs {
+		if id == uuid.Nil || id == requesterID {
+			continue
+		}
+		key := id.String()
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		ids = append(ids, key)
+	}
+	if len(ids) == 0 {
+		return map[uuid.UUID]bool{}, nil
+	}
+	req := connect.NewRequest(&userv1.BatchGetBlockStatusesRequest{
+		RequesterId:   requesterID.String(),
+		TargetUserIds: ids,
+	})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.BatchGetBlockStatuses(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("user service BatchGetBlockStatuses: %w", err)
+	}
+	out := make(map[uuid.UUID]bool, len(resp.Msg.GetEntries()))
+	for _, entry := range resp.Msg.GetEntries() {
+		if entry == nil || !entry.GetBlocked() || entry.GetTargetUserId() == "" {
+			continue
+		}
+		targetID, parseErr := uuid.Parse(entry.GetTargetUserId())
+		if parseErr != nil {
+			continue
+		}
+		out[targetID] = true
+	}
+	return out, nil
 }

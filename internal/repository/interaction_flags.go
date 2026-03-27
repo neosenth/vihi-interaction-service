@@ -10,7 +10,7 @@ import (
 	"vihi-interaction-service/internal/models"
 )
 
-// InteractionFlagsRepository reads/writes user_video_interaction_flags for fast batch state.
+// InteractionFlagsRepository reads/writes user_content_interaction_flags for fast batch state.
 type InteractionFlagsRepository struct {
 	db *sqlx.DB
 }
@@ -21,23 +21,23 @@ func NewInteractionFlagsRepository(db *sqlx.DB) *InteractionFlagsRepository {
 }
 
 // GetBatch returns interaction flags for the given user and video IDs (one query).
-// Missing rows mean all false; only rows that exist are returned, so merge with videoIDs to fill false.
-func (r *InteractionFlagsRepository) GetBatch(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]*models.VideoInteractionState, error) {
-	if len(videoIDs) == 0 {
-		return make(map[uuid.UUID]*models.VideoInteractionState), nil
+// Missing rows mean all false; only rows that exist are returned, so merge with contentIDs to fill false.
+func (r *InteractionFlagsRepository) GetBatch(ctx context.Context, userID uuid.UUID, contentIDs []uuid.UUID) (map[uuid.UUID]*models.ContentInteractionState, error) {
+	if len(contentIDs) == 0 {
+		return make(map[uuid.UUID]*models.ContentInteractionState), nil
 	}
 	query, args, err := sqlx.In(`
-		SELECT user_id, video_id, is_liked, is_bookmarked, is_commented
-		FROM user_video_interaction_flags
-		WHERE user_id = ? AND video_id IN (?)
-	`, userID, videoIDs)
+		SELECT user_id, content_id, is_liked, is_bookmarked, is_commented
+		FROM user_content_interaction_flags
+		WHERE user_id = ? AND content_id IN (?)
+	`, userID, contentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build flags batch query: %w", err)
 	}
 	query = r.db.Rebind(query)
 	var rows []struct {
 		UserID       uuid.UUID `db:"user_id"`
-		VideoID      uuid.UUID `db:"video_id"`
+		ContentID    uuid.UUID `db:"content_id"`
 		IsLiked      bool      `db:"is_liked"`
 		IsBookmarked bool      `db:"is_bookmarked"`
 		IsCommented  bool      `db:"is_commented"`
@@ -45,12 +45,12 @@ func (r *InteractionFlagsRepository) GetBatch(ctx context.Context, userID uuid.U
 	if err := r.db.SelectContext(ctx, &rows, query, args...); err != nil {
 		return nil, fmt.Errorf("failed to get interaction flags: %w", err)
 	}
-	result := make(map[uuid.UUID]*models.VideoInteractionState)
-	for _, vid := range videoIDs {
-		result[vid] = &models.VideoInteractionState{}
+	result := make(map[uuid.UUID]*models.ContentInteractionState)
+	for _, vid := range contentIDs {
+		result[vid] = &models.ContentInteractionState{}
 	}
 	for _, row := range rows {
-		result[row.VideoID] = &models.VideoInteractionState{
+		result[row.ContentID] = &models.ContentInteractionState{
 			IsLiked:      row.IsLiked,
 			IsBookmarked: row.IsBookmarked,
 			HasCommented: row.IsCommented,
@@ -59,35 +59,35 @@ func (r *InteractionFlagsRepository) GetBatch(ctx context.Context, userID uuid.U
 	return result, nil
 }
 
-// SetLiked upserts is_liked for (user_id, video_id). Preserves is_bookmarked and is_commented on conflict.
-func (r *InteractionFlagsRepository) SetLiked(ctx context.Context, userID, videoID uuid.UUID, liked bool) error {
+// SetLiked upserts is_liked for (user_id, content_id). Preserves is_bookmarked and is_commented on conflict.
+func (r *InteractionFlagsRepository) SetLiked(ctx context.Context, userID, contentID uuid.UUID, liked bool) error {
 	query := `
-		INSERT INTO user_video_interaction_flags (user_id, video_id, is_liked, is_bookmarked, is_commented, updated_at)
+		INSERT INTO user_content_interaction_flags (user_id, content_id, is_liked, is_bookmarked, is_commented, updated_at)
 		VALUES ($1, $2, $3, FALSE, FALSE, NOW())
-		ON CONFLICT (user_id, video_id) DO UPDATE SET is_liked = EXCLUDED.is_liked, updated_at = NOW()
+		ON CONFLICT (user_id, content_id) DO UPDATE SET is_liked = EXCLUDED.is_liked, updated_at = NOW()
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, videoID, liked)
+	_, err := r.db.ExecContext(ctx, query, userID, contentID, liked)
 	return err
 }
 
-// SetBookmarked upserts is_bookmarked for (user_id, video_id). Preserves is_liked and is_commented on conflict.
-func (r *InteractionFlagsRepository) SetBookmarked(ctx context.Context, userID, videoID uuid.UUID, bookmarked bool) error {
+// SetBookmarked upserts is_bookmarked for (user_id, content_id). Preserves is_liked and is_commented on conflict.
+func (r *InteractionFlagsRepository) SetBookmarked(ctx context.Context, userID, contentID uuid.UUID, bookmarked bool) error {
 	query := `
-		INSERT INTO user_video_interaction_flags (user_id, video_id, is_liked, is_bookmarked, is_commented, updated_at)
+		INSERT INTO user_content_interaction_flags (user_id, content_id, is_liked, is_bookmarked, is_commented, updated_at)
 		VALUES ($1, $2, FALSE, $3, FALSE, NOW())
-		ON CONFLICT (user_id, video_id) DO UPDATE SET is_bookmarked = EXCLUDED.is_bookmarked, updated_at = NOW()
+		ON CONFLICT (user_id, content_id) DO UPDATE SET is_bookmarked = EXCLUDED.is_bookmarked, updated_at = NOW()
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, videoID, bookmarked)
+	_, err := r.db.ExecContext(ctx, query, userID, contentID, bookmarked)
 	return err
 }
 
-// SetCommented sets is_commented for (user_id, video_id). Preserves is_liked and is_bookmarked on conflict.
-func (r *InteractionFlagsRepository) SetCommented(ctx context.Context, userID, videoID uuid.UUID, commented bool) error {
+// SetCommented sets is_commented for (user_id, content_id). Preserves is_liked and is_bookmarked on conflict.
+func (r *InteractionFlagsRepository) SetCommented(ctx context.Context, userID, contentID uuid.UUID, commented bool) error {
 	query := `
-		INSERT INTO user_video_interaction_flags (user_id, video_id, is_liked, is_bookmarked, is_commented, updated_at)
+		INSERT INTO user_content_interaction_flags (user_id, content_id, is_liked, is_bookmarked, is_commented, updated_at)
 		VALUES ($1, $2, FALSE, FALSE, $3, NOW())
-		ON CONFLICT (user_id, video_id) DO UPDATE SET is_commented = EXCLUDED.is_commented, updated_at = NOW()
+		ON CONFLICT (user_id, content_id) DO UPDATE SET is_commented = EXCLUDED.is_commented, updated_at = NOW()
 	`
-	_, err := r.db.ExecContext(ctx, query, userID, videoID, commented)
+	_, err := r.db.ExecContext(ctx, query, userID, contentID, commented)
 	return err
 }

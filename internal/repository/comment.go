@@ -38,12 +38,12 @@ func (r *CommentRepository) Create(ctx context.Context, comment *models.Comment)
 	comment.UpdatedAt = now
 
 	query := `
-		INSERT INTO comments (id, video_id, user_id, parent_id, content, created_at, updated_at)
+		INSERT INTO comments (id, content_id, user_id, parent_id, content, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 
 	_, err := r.db.ExecContext(ctx, query,
-		comment.ID, comment.VideoID, comment.UserID, comment.ParentID,
+		comment.ID, comment.ContentID, comment.UserID, comment.ParentID,
 		comment.Content, comment.CreatedAt, comment.UpdatedAt,
 	)
 	if err != nil {
@@ -56,7 +56,7 @@ func (r *CommentRepository) Create(ctx context.Context, comment *models.Comment)
 // GetByID retrieves a comment by ID
 func (r *CommentRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Comment, error) {
 	query := `
-		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
+		SELECT id, content_id, user_id, parent_id, content, like_count, reply_count,
 		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
 		FROM comments WHERE id = $1
 	`
@@ -87,15 +87,15 @@ func (r *CommentRepository) Delete(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-// GetVideoComments retrieves top-level comments for a video
-func (r *CommentRepository) GetVideoComments(ctx context.Context, videoID uuid.UUID, sortBy models.CommentSortBy, limit, offset int) ([]*models.Comment, int64, error) {
+// GetContentComments retrieves top-level comments for a content item.
+func (r *CommentRepository) GetContentComments(ctx context.Context, contentID uuid.UUID, sortBy models.CommentSortBy, limit, offset int) ([]*models.Comment, int64, error) {
 	// Get total count
 	countQuery := fmt.Sprintf(
-		`SELECT COUNT(*) FROM comments c WHERE c.video_id = $1 AND c.parent_id IS NULL AND %s`,
+		`SELECT COUNT(*) FROM comments c WHERE c.content_id = $1 AND c.parent_id IS NULL AND %s`,
 		visibleCommentPredicate,
 	)
 	var total int64
-	if err := r.db.GetContext(ctx, &total, countQuery, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &total, countQuery, contentID); err != nil {
 		return nil, 0, fmt.Errorf("failed to count comments: %w", err)
 	}
 
@@ -113,18 +113,18 @@ func (r *CommentRepository) GetVideoComments(ctx context.Context, videoID uuid.U
 	}
 
 	query := fmt.Sprintf(`
-		SELECT c.id, c.video_id, c.user_id, c.parent_id,
+		SELECT c.id, c.content_id, c.user_id, c.parent_id,
 		       CASE WHEN c.is_deleted THEN '[deleted]' ELSE c.content END AS content,
 		       c.like_count, c.reply_count, c.is_pinned, c.is_creator_liked, c.is_deleted,
 		       c.created_at, c.updated_at, c.deleted_at
 		FROM comments c
-		WHERE c.video_id = $1 AND c.parent_id IS NULL AND %s
+		WHERE c.content_id = $1 AND c.parent_id IS NULL AND %s
 		ORDER BY is_pinned DESC, %s
 		LIMIT $2 OFFSET $3
 	`, visibleCommentPredicate, orderBy)
 
 	var comments []*models.Comment
-	if err := r.db.SelectContext(ctx, &comments, query, videoID, limit, offset); err != nil {
+	if err := r.db.SelectContext(ctx, &comments, query, contentID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("failed to get comments: %w", err)
 	}
 
@@ -144,7 +144,7 @@ func (r *CommentRepository) GetCommentReplies(ctx context.Context, commentID uui
 	}
 
 	query := fmt.Sprintf(`
-		SELECT c.id, c.video_id, c.user_id, c.parent_id,
+		SELECT c.id, c.content_id, c.user_id, c.parent_id,
 		       CASE WHEN c.is_deleted THEN '[deleted]' ELSE c.content END AS content,
 		       c.like_count, c.reply_count, c.is_pinned, c.is_creator_liked, c.is_deleted,
 		       c.created_at, c.updated_at, c.deleted_at
@@ -162,15 +162,15 @@ func (r *CommentRepository) GetCommentReplies(ctx context.Context, commentID uui
 	return replies, total, nil
 }
 
-// GetVideoCommentCount returns the comment count for a video
-func (r *CommentRepository) GetVideoCommentCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
+// GetContentCommentCount returns the comment count for a video
+func (r *CommentRepository) GetContentCommentCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
 	query := fmt.Sprintf(
-		`SELECT COUNT(*) FROM comments c WHERE c.video_id = $1 AND %s`,
+		`SELECT COUNT(*) FROM comments c WHERE c.content_id = $1 AND %s`,
 		visibleCommentPredicate,
 	)
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get comment count: %w", err)
 	}
 
@@ -256,7 +256,7 @@ func (r *CommentRepository) RecomputeReplyCount(ctx context.Context, parentID uu
 
 // DeleteAndReconcileCounts applies delete/tombstone mutation and returns authoritative
 // post-delete count + delta using a single repeatable-read transaction.
-func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commentID, videoID uuid.UUID) (int64, int64, error) {
+func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commentID, contentID uuid.UUID) (int64, int64, error) {
 	tx, err := r.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to begin delete transaction: %w", err)
@@ -266,16 +266,16 @@ func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commen
 	}()
 
 	// Serialize per-video comment mutations inside this transaction.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, videoID.String()); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, contentID.String()); err != nil {
 		return 0, 0, fmt.Errorf("failed to acquire advisory lock: %w", err)
 	}
 
 	beforeCountQuery := fmt.Sprintf(
-		`SELECT COUNT(*) FROM comments c WHERE c.video_id = $1 AND %s`,
+		`SELECT COUNT(*) FROM comments c WHERE c.content_id = $1 AND %s`,
 		visibleCommentPredicate,
 	)
 	var beforeCount int64
-	if err := tx.GetContext(ctx, &beforeCount, beforeCountQuery, videoID); err != nil {
+	if err := tx.GetContext(ctx, &beforeCount, beforeCountQuery, contentID); err != nil {
 		return 0, 0, fmt.Errorf("failed to get pre-delete count: %w", err)
 	}
 
@@ -357,7 +357,7 @@ func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commen
 	}
 
 	var afterCount int64
-	if err := tx.GetContext(ctx, &afterCount, beforeCountQuery, videoID); err != nil {
+	if err := tx.GetContext(ctx, &afterCount, beforeCountQuery, contentID); err != nil {
 		return 0, 0, fmt.Errorf("failed to get post-delete count: %w", err)
 	}
 
@@ -395,11 +395,11 @@ func (r *CommentRepository) SetCreatorLiked(ctx context.Context, commentID uuid.
 }
 
 // HasUserCommented checks if a user has commented on a video
-func (r *CommentRepository) HasUserCommented(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
-	query := `SELECT EXISTS(SELECT 1 FROM comments WHERE user_id = $1 AND video_id = $2 AND is_deleted = FALSE)`
+func (r *CommentRepository) HasUserCommented(ctx context.Context, userID, contentID uuid.UUID) (bool, error) {
+	query := `SELECT EXISTS(SELECT 1 FROM comments WHERE user_id = $1 AND content_id = $2 AND is_deleted = FALSE)`
 
 	var exists bool
-	if err := r.db.GetContext(ctx, &exists, query, userID, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &exists, query, userID, contentID); err != nil {
 		return false, fmt.Errorf("failed to check user comment: %w", err)
 	}
 
@@ -407,14 +407,14 @@ func (r *CommentRepository) HasUserCommented(ctx context.Context, userID, videoI
 }
 
 // BatchHasUserCommented returns which of the given video IDs the user has commented on.
-func (r *CommentRepository) BatchHasUserCommented(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
-	if len(videoIDs) == 0 {
+func (r *CommentRepository) BatchHasUserCommented(ctx context.Context, userID uuid.UUID, contentIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if len(contentIDs) == 0 {
 		return nil, nil
 	}
 	query, args, err := sqlx.In(`
-		SELECT DISTINCT video_id FROM comments
-		WHERE user_id = ? AND video_id IN (?) AND is_deleted = FALSE
-	`, userID, videoIDs)
+		SELECT DISTINCT content_id FROM comments
+		WHERE user_id = ? AND content_id IN (?) AND is_deleted = FALSE
+	`, userID, contentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build batch comment query: %w", err)
 	}
@@ -437,7 +437,7 @@ func (r *CommentRepository) GetCommentsByIDs(ctx context.Context, ids []uuid.UUI
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT id, video_id, user_id, parent_id, content, like_count, reply_count,
+		SELECT id, content_id, user_id, parent_id, content, like_count, reply_count,
 		       is_pinned, is_creator_liked, is_deleted, created_at, updated_at, deleted_at
 		FROM comments WHERE id IN (?) AND is_deleted = FALSE
 	`, ids)

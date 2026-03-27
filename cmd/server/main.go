@@ -140,20 +140,20 @@ func main() {
 		flagsRepo,
 	)
 
-	// User client for resolving likers and comment authors (GetVideoLikes, Comment.User)
+	// User client for resolving likers and comment authors (GetContentLikes,
+	// Comment.User).
 	var userClient *client.UserClient
 	if cfg.UserService.URL != "" {
 		userClient = client.NewUserClient(cfg.UserService.URL, cfg.UserService.Timeout)
 		logger.Info("User service client enabled for interaction resolution")
 		interactionService.SetMentionResolver(userClient)
+		interactionService.SetBlockResolver(userClient)
 	}
 
-	if cfg.VideoService.URL != "" {
-		videoClient := client.NewVideoClient(cfg.VideoService.URL, cfg.VideoService.Timeout)
-		interactionService.SetVideoClient(videoClient)
-		logger.Info("Video service client enabled for NATS notification thumbnails",
-			"url", cfg.VideoService.URL)
-	}
+	contentClient := client.NewContentClient(cfg.ContentService.URL, cfg.ContentService.Timeout)
+	interactionService.SetContentClient(contentClient)
+	logger.Info("Content service client enabled for canonical notification thumbnails",
+		"url", cfg.ContentService.URL)
 
 	// Initialize handlers
 	interactionHandler := handler.NewInteractionServiceHandler(interactionService, userClient)

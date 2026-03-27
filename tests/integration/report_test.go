@@ -25,7 +25,7 @@ type ReportServiceTestSuite struct {
 	service       *service.InteractionService
 	reportRepo    *repository.ReportRepository
 	testUserID    uuid.UUID
-	testVideoID   uuid.UUID
+	testContentID uuid.UUID
 	testCommentID uuid.UUID
 }
 
@@ -75,7 +75,7 @@ func (suite *ReportServiceTestSuite) SetupSuite() {
 
 	// Generate test IDs
 	suite.testUserID = uuid.New()
-	suite.testVideoID = uuid.New()
+	suite.testContentID = uuid.New()
 	suite.testCommentID = uuid.New()
 }
 
@@ -102,7 +102,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_Success() {
 	reportID, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"fake_or_misleading",
 		"This video is fake or misleading",
 	)
@@ -123,7 +123,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_Success() {
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), suite.testUserID, dbReport.ReporterUserID)
 	assert.Equal(suite.T(), "video", dbReport.ContentType)
-	assert.Equal(suite.T(), suite.testVideoID, dbReport.ContentID)
+	assert.Equal(suite.T(), suite.testContentID, dbReport.ContentID)
 	assert.Equal(suite.T(), "fake_or_misleading", dbReport.Reason)
 	assert.NotNil(suite.T(), dbReport.Details)
 	assert.Equal(suite.T(), "This video is fake or misleading", *dbReport.Details)
@@ -149,12 +149,12 @@ func (suite *ReportServiceTestSuite) TestReportVideo_AllReasons() {
 
 	for _, tc := range testCases {
 		suite.T().Run(tc.name, func(t *testing.T) {
-			videoID := uuid.New()
+			contentID := uuid.New()
 
 			reportID, err := suite.service.ReportVideo(
 				ctx,
 				suite.testUserID,
-				videoID,
+				contentID,
 				tc.reason,
 				"Test report",
 			)
@@ -180,7 +180,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_InvalidReason() {
 	reportID, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"invalid_reason",
 		"Details",
 	)
@@ -197,7 +197,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_RejectsUserReason() {
 	reportID, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"fake",
 		"User-only reason should fail for videos",
 	)
@@ -214,7 +214,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_AlreadyReported() {
 	reportID1, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"fake_or_misleading",
 		"First report",
 	)
@@ -225,7 +225,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_AlreadyReported() {
 	reportID2, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"privacy_violation",
 		"Second report",
 	)
@@ -239,7 +239,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_AlreadyReported() {
 	var count int
 	err = suite.db.Get(&count,
 		"SELECT COUNT(*) FROM reports WHERE reporter_user_id = $1 AND content_id = $2",
-		suite.testUserID, suite.testVideoID)
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 1, count)
 }
@@ -251,7 +251,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_WithoutDetails() {
 	reportID, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"other",
 		"", // Empty details
 	)
@@ -276,7 +276,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_MultipleUsers() {
 	reportID1, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"fake_or_misleading",
 		"User 1 report",
 	)
@@ -288,7 +288,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_MultipleUsers() {
 	reportID2, err := suite.service.ReportVideo(
 		ctx,
 		user2ID,
-		suite.testVideoID,
+		suite.testContentID,
 		"harassment_or_abusive_language",
 		"User 2 report",
 	)
@@ -302,7 +302,7 @@ func (suite *ReportServiceTestSuite) TestReportVideo_MultipleUsers() {
 	var count int
 	err = suite.db.Get(&count,
 		"SELECT COUNT(*) FROM reports WHERE content_id = $1",
-		suite.testVideoID)
+		suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 2, count)
 }
@@ -604,7 +604,7 @@ func (suite *ReportServiceTestSuite) TestReport_DifferentContentTypes() {
 	videoReportID, err := suite.service.ReportVideo(
 		ctx,
 		suite.testUserID,
-		suite.testVideoID,
+		suite.testContentID,
 		"scam_or_fraud_attempt",
 		"Video scam",
 	)

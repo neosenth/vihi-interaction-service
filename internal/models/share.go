@@ -6,11 +6,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// VideoShare represents a share action
-type VideoShare struct {
+// ContentShare represents a share action
+type ContentShare struct {
 	ID              uuid.UUID  `db:"id"`
 	UserID          uuid.UUID  `db:"user_id"`
-	VideoID         uuid.UUID  `db:"video_id"`
+	ContentID       uuid.UUID  `db:"content_id"`
 	Platform        string     `db:"platform"`
 	RecipientUserID *uuid.UUID `db:"recipient_user_id"`
 	CreatedAt       time.Time  `db:"created_at"`

@@ -29,7 +29,7 @@ type CommentServiceTestSuite struct {
 	commentRepo   *repository.CommentRepository
 	likeRepo      *repository.LikeRepository
 	testUserID    uuid.UUID
-	testVideoID   uuid.UUID
+	testContentID uuid.UUID
 	anotherUserID uuid.UUID
 }
 
@@ -78,7 +78,7 @@ func (suite *CommentServiceTestSuite) SetupSuite() {
 
 	// Create test users
 	suite.testUserID = uuid.New()
-	suite.testVideoID = uuid.New()
+	suite.testContentID = uuid.New()
 	suite.anotherUserID = uuid.New()
 }
 
@@ -102,21 +102,21 @@ func (suite *CommentServiceTestSuite) TestCreateComment_Success() {
 	content := "This is a great video!"
 
 	// Act
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, content, nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, content, nil)
 
 	// Assert service response
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), comment)
 	assert.Equal(suite.T(), content, comment.Content)
 	assert.Equal(suite.T(), suite.testUserID, comment.UserID)
-	assert.Equal(suite.T(), suite.testVideoID, comment.VideoID)
+	assert.Equal(suite.T(), suite.testContentID, comment.ContentID)
 	assert.Nil(suite.T(), comment.ParentID)
 	assert.False(suite.T(), comment.IsDeleted)
 
 	// Verify database state
 	var dbComment models.Comment
 	err = suite.db.Get(&dbComment,
-		"SELECT id, user_id, video_id, content, is_deleted, created_at FROM comments WHERE id = $1",
+		"SELECT id, user_id, content_id, content, is_deleted, created_at FROM comments WHERE id = $1",
 		comment.ID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), content, dbComment.Content)
@@ -129,12 +129,12 @@ func (suite *CommentServiceTestSuite) TestCreateComment_WithReply() {
 	ctx := context.Background()
 
 	// Create parent comment
-	parentComment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Parent comment", nil)
+	parentComment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Parent comment", nil)
 	require.NoError(suite.T(), err)
 
 	// Create reply
 	replyContent := "Great point!"
-	reply, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, replyContent, &parentComment.ID)
+	reply, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testContentID, replyContent, &parentComment.ID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -186,7 +186,7 @@ func (suite *CommentServiceTestSuite) TestCreateComment_InvalidContent() {
 
 	for _, tc := range testCases {
 		suite.T().Run(tc.name, func(t *testing.T) {
-			comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, tc.content, nil)
+			comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, tc.content, nil)
 
 			if tc.wantErr {
 				assert.Error(t, err)
@@ -205,7 +205,7 @@ func (suite *CommentServiceTestSuite) TestCreateComment_NonExistentParent() {
 
 	// Try to reply to non-existent comment
 	fakeParentID := uuid.New()
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Reply to nothing", &fakeParentID)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Reply to nothing", &fakeParentID)
 
 	// Assert
 	assert.Error(suite.T(), err)
@@ -218,7 +218,7 @@ func (suite *CommentServiceTestSuite) TestUpdateComment_Success() {
 
 	// Create comment
 	originalContent := "Original content"
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, originalContent, nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, originalContent, nil)
 	require.NoError(suite.T(), err)
 
 	// Update comment
@@ -242,7 +242,7 @@ func (suite *CommentServiceTestSuite) TestUpdateComment_NotOwner() {
 	ctx := context.Background()
 
 	// User 1 creates comment
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "My comment", nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "My comment", nil)
 	require.NoError(suite.T(), err)
 
 	// User 2 tries to update it
@@ -263,7 +263,7 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_Success() {
 	ctx := context.Background()
 
 	// Create comment
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Will be deleted", nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Will be deleted", nil)
 	require.NoError(suite.T(), err)
 
 	// Delete comment
@@ -285,7 +285,7 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_NotOwner() {
 	ctx := context.Background()
 
 	// User 1 creates comment
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "My comment", nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "My comment", nil)
 	require.NoError(suite.T(), err)
 
 	// User 2 tries to delete it
@@ -304,22 +304,22 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_NotOwner() {
 func (suite *CommentServiceTestSuite) TestDeleteComment_WithReplies_TombstonesParent() {
 	ctx := context.Background()
 
-	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Parent", nil)
+	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Parent", nil)
 	require.NoError(suite.T(), err)
 
-	_, err = suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, "Reply 1", &parent.ID)
+	_, err = suite.service.CreateComment(ctx, suite.anotherUserID, suite.testContentID, "Reply 1", &parent.ID)
 	require.NoError(suite.T(), err)
-	_, err = suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, "Reply 2", &parent.ID)
+	_, err = suite.service.CreateComment(ctx, suite.anotherUserID, suite.testContentID, "Reply 2", &parent.ID)
 	require.NoError(suite.T(), err)
 
-	beforeCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	beforeCount, err := suite.commentRepo.GetContentCommentCount(ctx, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(3), beforeCount)
 
 	_, _, err = suite.service.DeleteComment(ctx, suite.testUserID, parent.ID)
 	require.NoError(suite.T(), err)
 
-	afterCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	afterCount, err := suite.commentRepo.GetContentCommentCount(ctx, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(3), afterCount, "tombstoned parent remains visible")
 
@@ -333,7 +333,7 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_WithReplies_TombstonesPa
 	assert.Equal(suite.T(), "[deleted]", dbParent.Content, "tombstoned content should be redacted")
 	assert.Equal(suite.T(), int64(2), dbParent.ReplyCount, "reply count should remain unchanged")
 
-	comments, total, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 20, 0)
+	comments, total, err := suite.service.GetContentComments(ctx, suite.testContentID, "newest", 20, 0)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(1), total, "top-level list should still contain tombstoned parent")
 	require.Len(suite.T(), comments, 1)
@@ -345,19 +345,19 @@ func (suite *CommentServiceTestSuite) TestDeleteComment_WithReplies_TombstonesPa
 func (suite *CommentServiceTestSuite) TestDeleteReply_UpdatesParentReplyCount() {
 	ctx := context.Background()
 
-	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Parent", nil)
+	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Parent", nil)
 	require.NoError(suite.T(), err)
-	reply, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID, "Reply", &parent.ID)
+	reply, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testContentID, "Reply", &parent.ID)
 	require.NoError(suite.T(), err)
 
-	beforeCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	beforeCount, err := suite.commentRepo.GetContentCommentCount(ctx, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(2), beforeCount)
 
 	_, _, err = suite.service.DeleteComment(ctx, suite.anotherUserID, reply.ID)
 	require.NoError(suite.T(), err)
 
-	afterCount, err := suite.commentRepo.GetVideoCommentCount(ctx, suite.testVideoID)
+	afterCount, err := suite.commentRepo.GetContentCommentCount(ctx, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(1), afterCount)
 
@@ -367,20 +367,20 @@ func (suite *CommentServiceTestSuite) TestDeleteReply_UpdatesParentReplyCount() 
 	assert.Equal(suite.T(), int64(0), dbParent.ReplyCount)
 }
 
-// TestGetVideoComments_Success tests fetching comments
-func (suite *CommentServiceTestSuite) TestGetVideoComments_Success() {
+// TestGetContentComments_Success tests fetching comments
+func (suite *CommentServiceTestSuite) TestGetContentComments_Success() {
 	ctx := context.Background()
 
 	// Create 3 comments
 	for i := 0; i < 3; i++ {
-		_, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID,
+		_, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID,
 			"Comment "+string(rune('A'+i)), nil)
 		require.NoError(suite.T(), err)
 		time.Sleep(1 * time.Millisecond) // Ensure different timestamps
 	}
 
 	// Get comments
-	comments, total, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 20, 0)
+	comments, total, err := suite.service.GetContentComments(ctx, suite.testContentID, "newest", 20, 0)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -394,19 +394,19 @@ func (suite *CommentServiceTestSuite) TestGetVideoComments_Success() {
 	}
 }
 
-// TestGetVideoComments_ExcludesDeleted tests that deleted comments are filtered
-func (suite *CommentServiceTestSuite) TestGetVideoComments_ExcludesDeleted() {
+// TestGetContentComments_ExcludesDeleted tests that deleted comments are filtered
+func (suite *CommentServiceTestSuite) TestGetContentComments_ExcludesDeleted() {
 	ctx := context.Background()
 
 	// Create 2 comments
-	comment1, _ := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Comment 1", nil)
-	_, _ = suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Comment 2", nil)
+	comment1, _ := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Comment 1", nil)
+	_, _ = suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Comment 2", nil)
 
 	// Delete first comment
 	_, _, _ = suite.service.DeleteComment(ctx, suite.testUserID, comment1.ID)
 
 	// Get comments
-	comments, total, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 20, 0)
+	comments, total, err := suite.service.GetContentComments(ctx, suite.testContentID, "newest", 20, 0)
 
 	// Assert - should only return 1 comment
 	assert.NoError(suite.T(), err)
@@ -419,12 +419,12 @@ func (suite *CommentServiceTestSuite) TestGetCommentReplies_Success() {
 	ctx := context.Background()
 
 	// Create parent comment
-	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Parent", nil)
+	parent, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Parent", nil)
 	require.NoError(suite.T(), err)
 
 	// Create 3 replies
 	for i := 0; i < 3; i++ {
-		_, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testVideoID,
+		_, err := suite.service.CreateComment(ctx, suite.anotherUserID, suite.testContentID,
 			"Reply "+string(rune('1'+i)), &parent.ID)
 		require.NoError(suite.T(), err)
 		time.Sleep(1 * time.Millisecond)
@@ -450,7 +450,7 @@ func (suite *CommentServiceTestSuite) TestLikeComment_Success() {
 	ctx := context.Background()
 
 	// Create comment
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Nice!", nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Nice!", nil)
 	require.NoError(suite.T(), err)
 
 	// Like comment
@@ -473,7 +473,7 @@ func (suite *CommentServiceTestSuite) TestLikeComment_Toggle() {
 	ctx := context.Background()
 
 	// Create comment
-	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Nice!", nil)
+	comment, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Nice!", nil)
 	require.NoError(suite.T(), err)
 
 	// Like comment
@@ -501,7 +501,7 @@ func (suite *CommentServiceTestSuite) TestUnlikeComment_Success() {
 	ctx := context.Background()
 
 	// Create and like comment
-	comment, _ := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Nice!", nil)
+	comment, _ := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Nice!", nil)
 	suite.service.LikeComment(ctx, suite.anotherUserID, comment.ID)
 
 	// Unlike
@@ -524,20 +524,20 @@ func (suite *CommentServiceTestSuite) TestCommentPagination() {
 
 	// Create 25 comments
 	for i := 0; i < 25; i++ {
-		_, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID,
+		_, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID,
 			"Comment number "+string(rune('0'+i)), nil)
 		require.NoError(suite.T(), err)
 		time.Sleep(1 * time.Millisecond)
 	}
 
 	// Get first page (10 items)
-	page1, total, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 10, 0)
+	page1, total, err := suite.service.GetContentComments(ctx, suite.testContentID, "newest", 10, 0)
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), page1, 10)
 	assert.Equal(suite.T(), int64(25), total)
 
 	// Get second page
-	page2, _, err := suite.service.GetVideoComments(ctx, suite.testVideoID, "newest", 10, 10)
+	page2, _, err := suite.service.GetContentComments(ctx, suite.testContentID, "newest", 10, 10)
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), page2, 10)
 

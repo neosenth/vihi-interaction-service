@@ -31,13 +31,13 @@ func (r *BookmarkRepository) Create(ctx context.Context, bookmark *models.Bookma
 	bookmark.CreatedAt = time.Now()
 
 	query := `
-		INSERT INTO bookmarks (id, user_id, video_id, collection_id, created_at)
+		INSERT INTO bookmarks (id, user_id, content_id, collection_id, created_at)
 		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (user_id, video_id) DO NOTHING
+		ON CONFLICT (user_id, content_id) DO NOTHING
 	`
 
 	_, err := r.db.ExecContext(ctx, query,
-		bookmark.ID, bookmark.UserID, bookmark.VideoID, bookmark.CollectionID, bookmark.CreatedAt,
+		bookmark.ID, bookmark.UserID, bookmark.ContentID, bookmark.CollectionID, bookmark.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create bookmark: %w", err)
@@ -47,22 +47,22 @@ func (r *BookmarkRepository) Create(ctx context.Context, bookmark *models.Bookma
 }
 
 // Delete removes a bookmark
-func (r *BookmarkRepository) Delete(ctx context.Context, userID, videoID uuid.UUID) error {
-	query := `DELETE FROM bookmarks WHERE user_id = $1 AND video_id = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, videoID)
+func (r *BookmarkRepository) Delete(ctx context.Context, userID, contentID uuid.UUID) error {
+	query := `DELETE FROM bookmarks WHERE user_id = $1 AND content_id = $2`
+	_, err := r.db.ExecContext(ctx, query, userID, contentID)
 	return err
 }
 
 // GetByUserAndVideo retrieves a bookmark by user and video
-func (r *BookmarkRepository) GetByUserAndVideo(ctx context.Context, userID, videoID uuid.UUID) (*models.Bookmark, error) {
+func (r *BookmarkRepository) GetByUserAndVideo(ctx context.Context, userID, contentID uuid.UUID) (*models.Bookmark, error) {
 	query := `
-		SELECT id, user_id, video_id, collection_id, created_at 
+		SELECT id, user_id, content_id, collection_id, created_at 
 		FROM bookmarks 
-		WHERE user_id = $1 AND video_id = $2
+		WHERE user_id = $1 AND content_id = $2
 	`
 
 	var bookmark models.Bookmark
-	if err := r.db.GetContext(ctx, &bookmark, query, userID, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &bookmark, query, userID, contentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -72,32 +72,32 @@ func (r *BookmarkRepository) GetByUserAndVideo(ctx context.Context, userID, vide
 	return &bookmark, nil
 }
 
-// IsBookmarked checks if a video is bookmarked by a user
-func (r *BookmarkRepository) IsBookmarked(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
-	query := `SELECT EXISTS(SELECT 1 FROM bookmarks WHERE user_id = $1 AND video_id = $2)`
+// IsBookmarked checks if a content item is bookmarked by a user.
+func (r *BookmarkRepository) IsBookmarked(ctx context.Context, userID, contentID uuid.UUID) (bool, error) {
+	query := `SELECT EXISTS(SELECT 1 FROM bookmarks WHERE user_id = $1 AND content_id = $2)`
 
 	var exists bool
-	if err := r.db.GetContext(ctx, &exists, query, userID, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &exists, query, userID, contentID); err != nil {
 		return false, fmt.Errorf("failed to check bookmark: %w", err)
 	}
 
 	return exists, nil
 }
 
-// GetVideoBookmarkCount returns the bookmark count for a video
-func (r *BookmarkRepository) GetVideoBookmarkCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
-	query := `SELECT COUNT(*) FROM bookmarks WHERE video_id = $1`
+// GetContentBookmarkCount returns the bookmark count for a video
+func (r *BookmarkRepository) GetContentBookmarkCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	query := `SELECT COUNT(*) FROM bookmarks WHERE content_id = $1`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get bookmark count: %w", err)
 	}
 
 	return count, nil
 }
 
-// GetUserBookmarks returns bookmarked videos for a user
-func (r *BookmarkRepository) GetUserBookmarks(ctx context.Context, userID uuid.UUID, collectionID *uuid.UUID, limit, offset int) ([]models.BookmarkedVideo, int64, error) {
+// GetUserBookmarks returns bookmarked content items for a user.
+func (r *BookmarkRepository) GetUserBookmarks(ctx context.Context, userID uuid.UUID, collectionID *uuid.UUID, limit, offset int) ([]models.BookmarkedContent, int64, error) {
 	// Build query based on collection filter
 	var countQuery, query string
 	var args []interface{}
@@ -105,7 +105,7 @@ func (r *BookmarkRepository) GetUserBookmarks(ctx context.Context, userID uuid.U
 	if collectionID != nil {
 		countQuery = `SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND collection_id = $2`
 		query = `
-			SELECT video_id, collection_id, created_at 
+			SELECT content_id, collection_id, created_at 
 			FROM bookmarks 
 			WHERE user_id = $1 AND collection_id = $2
 			ORDER BY created_at DESC 
@@ -115,7 +115,7 @@ func (r *BookmarkRepository) GetUserBookmarks(ctx context.Context, userID uuid.U
 	} else {
 		countQuery = `SELECT COUNT(*) FROM bookmarks WHERE user_id = $1`
 		query = `
-			SELECT video_id, collection_id, created_at 
+			SELECT content_id, collection_id, created_at 
 			FROM bookmarks 
 			WHERE user_id = $1
 			ORDER BY created_at DESC 
@@ -137,7 +137,7 @@ func (r *BookmarkRepository) GetUserBookmarks(ctx context.Context, userID uuid.U
 	}
 
 	// Get bookmarks
-	var bookmarks []models.BookmarkedVideo
+	var bookmarks []models.BookmarkedContent
 	if err := r.db.SelectContext(ctx, &bookmarks, query, args...); err != nil {
 		return nil, 0, fmt.Errorf("failed to get bookmarks: %w", err)
 	}
@@ -145,16 +145,16 @@ func (r *BookmarkRepository) GetUserBookmarks(ctx context.Context, userID uuid.U
 	return bookmarks, total, nil
 }
 
-// BatchCheckBookmarks checks if a user has bookmarked multiple videos
-func (r *BookmarkRepository) BatchCheckBookmarks(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
-	if len(videoIDs) == 0 {
+// BatchCheckBookmarks checks if a user has bookmarked multiple content items.
+func (r *BookmarkRepository) BatchCheckBookmarks(ctx context.Context, userID uuid.UUID, contentIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if len(contentIDs) == 0 {
 		return make(map[uuid.UUID]bool), nil
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT video_id FROM bookmarks 
-		WHERE user_id = ? AND video_id IN (?)
-	`, userID, videoIDs)
+		SELECT content_id FROM bookmarks 
+		WHERE user_id = ? AND content_id IN (?)
+	`, userID, contentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build query: %w", err)
 	}
@@ -167,7 +167,7 @@ func (r *BookmarkRepository) BatchCheckBookmarks(ctx context.Context, userID uui
 	}
 
 	result := make(map[uuid.UUID]bool)
-	for _, id := range videoIDs {
+	for _, id := range contentIDs {
 		result[id] = false
 	}
 	for _, id := range bookmarkedIDs {
@@ -178,8 +178,8 @@ func (r *BookmarkRepository) BatchCheckBookmarks(ctx context.Context, userID uui
 }
 
 // UpdateCollection moves a bookmark to a different collection
-func (r *BookmarkRepository) UpdateCollection(ctx context.Context, userID, videoID uuid.UUID, collectionID *uuid.UUID) error {
-	query := `UPDATE bookmarks SET collection_id = $3 WHERE user_id = $1 AND video_id = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, videoID, collectionID)
+func (r *BookmarkRepository) UpdateCollection(ctx context.Context, userID, contentID uuid.UUID, collectionID *uuid.UUID) error {
+	query := `UPDATE bookmarks SET collection_id = $3 WHERE user_id = $1 AND content_id = $2`
+	_, err := r.db.ExecContext(ctx, query, userID, contentID, collectionID)
 	return err
 }

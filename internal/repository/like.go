@@ -23,28 +23,28 @@ func NewLikeRepository(db *sqlx.DB) *LikeRepository {
 	return &LikeRepository{db: db}
 }
 
-// CreateVideoLike creates a new video like
-func (r *LikeRepository) CreateVideoLike(ctx context.Context, userID, videoID uuid.UUID) (*models.VideoLike, error) {
-	like := &models.VideoLike{
+// CreateContentLike creates a new video like
+func (r *LikeRepository) CreateContentLike(ctx context.Context, userID, contentID uuid.UUID) (*models.ContentLike, error) {
+	like := &models.ContentLike{
 		ID:        uuid.New(),
 		UserID:    userID,
-		VideoID:   videoID,
+		ContentID: contentID,
 		CreatedAt: time.Now(),
 	}
 
 	query := `
-		INSERT INTO video_likes (id, user_id, video_id, created_at)
+		INSERT INTO content_likes (id, user_id, content_id, created_at)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id, video_id) DO NOTHING
+		ON CONFLICT (user_id, content_id) DO NOTHING
 		RETURNING id, created_at
 	`
 
-	err := r.db.QueryRowContext(ctx, query, like.ID, like.UserID, like.VideoID, like.CreatedAt).
+	err := r.db.QueryRowContext(ctx, query, like.ID, like.UserID, like.ContentID, like.CreatedAt).
 		Scan(&like.ID, &like.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Already liked - return existing
-			return r.GetVideoLike(ctx, userID, videoID)
+			return r.GetContentLike(ctx, userID, contentID)
 		}
 		return nil, fmt.Errorf("failed to create like: %w", err)
 	}
@@ -52,19 +52,19 @@ func (r *LikeRepository) CreateVideoLike(ctx context.Context, userID, videoID uu
 	return like, nil
 }
 
-// DeleteVideoLike removes a video like
-func (r *LikeRepository) DeleteVideoLike(ctx context.Context, userID, videoID uuid.UUID) error {
-	query := `DELETE FROM video_likes WHERE user_id = $1 AND video_id = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, videoID)
+// DeleteContentLike removes a video like
+func (r *LikeRepository) DeleteContentLike(ctx context.Context, userID, contentID uuid.UUID) error {
+	query := `DELETE FROM content_likes WHERE user_id = $1 AND content_id = $2`
+	_, err := r.db.ExecContext(ctx, query, userID, contentID)
 	return err
 }
 
-// GetVideoLike retrieves a specific like
-func (r *LikeRepository) GetVideoLike(ctx context.Context, userID, videoID uuid.UUID) (*models.VideoLike, error) {
-	query := `SELECT id, user_id, video_id, created_at FROM video_likes WHERE user_id = $1 AND video_id = $2`
+// GetContentLike retrieves a specific like
+func (r *LikeRepository) GetContentLike(ctx context.Context, userID, contentID uuid.UUID) (*models.ContentLike, error) {
+	query := `SELECT id, user_id, content_id, created_at FROM content_likes WHERE user_id = $1 AND content_id = $2`
 
-	var like models.VideoLike
-	if err := r.db.GetContext(ctx, &like, query, userID, videoID); err != nil {
+	var like models.ContentLike
+	if err := r.db.GetContext(ctx, &like, query, userID, contentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -74,59 +74,59 @@ func (r *LikeRepository) GetVideoLike(ctx context.Context, userID, videoID uuid.
 	return &like, nil
 }
 
-// IsVideoLiked checks if a user has liked a video
-func (r *LikeRepository) IsVideoLiked(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
-	query := `SELECT EXISTS(SELECT 1 FROM video_likes WHERE user_id = $1 AND video_id = $2)`
+// IsContentLiked checks if a user has liked a video
+func (r *LikeRepository) IsContentLiked(ctx context.Context, userID, contentID uuid.UUID) (bool, error) {
+	query := `SELECT EXISTS(SELECT 1 FROM content_likes WHERE user_id = $1 AND content_id = $2)`
 
 	var exists bool
-	if err := r.db.GetContext(ctx, &exists, query, userID, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &exists, query, userID, contentID); err != nil {
 		return false, fmt.Errorf("failed to check like: %w", err)
 	}
 
 	return exists, nil
 }
 
-// GetVideoLikeCount returns the like count for a video
-func (r *LikeRepository) GetVideoLikeCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
-	query := `SELECT COUNT(*) FROM video_likes WHERE video_id = $1`
+// GetContentLikeCount returns the like count for a video
+func (r *LikeRepository) GetContentLikeCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	query := `SELECT COUNT(*) FROM content_likes WHERE content_id = $1`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get like count: %w", err)
 	}
 
 	return count, nil
 }
 
-// GetVideoLikers returns users who liked a video with pagination
-func (r *LikeRepository) GetVideoLikers(ctx context.Context, videoID uuid.UUID, limit, offset int) ([]uuid.UUID, int64, error) {
+// GetContentLikers returns users who liked a video with pagination
+func (r *LikeRepository) GetContentLikers(ctx context.Context, contentID uuid.UUID, limit, offset int) ([]uuid.UUID, int64, error) {
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM video_likes WHERE video_id = $1`
+	countQuery := `SELECT COUNT(*) FROM content_likes WHERE content_id = $1`
 	var total int64
-	if err := r.db.GetContext(ctx, &total, countQuery, videoID); err != nil {
+	if err := r.db.GetContext(ctx, &total, countQuery, contentID); err != nil {
 		return nil, 0, fmt.Errorf("failed to count likers: %w", err)
 	}
 
 	// Get user IDs
 	query := `
-		SELECT user_id FROM video_likes 
-		WHERE video_id = $1 
+		SELECT user_id FROM content_likes 
+		WHERE content_id = $1 
 		ORDER BY created_at DESC 
 		LIMIT $2 OFFSET $3
 	`
 
 	var userIDs []uuid.UUID
-	if err := r.db.SelectContext(ctx, &userIDs, query, videoID, limit, offset); err != nil {
+	if err := r.db.SelectContext(ctx, &userIDs, query, contentID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("failed to get likers: %w", err)
 	}
 
 	return userIDs, total, nil
 }
 
-// GetUserLikedVideos returns videos liked by a user with pagination
-func (r *LikeRepository) GetUserLikedVideos(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.LikedVideo, int64, error) {
+// GetUserLikedContents returns videos liked by a user with pagination
+func (r *LikeRepository) GetUserLikedContents(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.LikedContent, int64, error) {
 	// Get total count
-	countQuery := `SELECT COUNT(*) FROM video_likes WHERE user_id = $1`
+	countQuery := `SELECT COUNT(*) FROM content_likes WHERE user_id = $1`
 	var total int64
 	if err := r.db.GetContext(ctx, &total, countQuery, userID); err != nil {
 		return nil, 0, fmt.Errorf("failed to count liked videos: %w", err)
@@ -134,13 +134,13 @@ func (r *LikeRepository) GetUserLikedVideos(ctx context.Context, userID uuid.UUI
 
 	// Get liked videos
 	query := `
-		SELECT video_id, created_at FROM video_likes 
+		SELECT content_id, created_at FROM content_likes 
 		WHERE user_id = $1 
 		ORDER BY created_at DESC 
 		LIMIT $2 OFFSET $3
 	`
 
-	var videos []models.LikedVideo
+	var videos []models.LikedContent
 	if err := r.db.SelectContext(ctx, &videos, query, userID, limit, offset); err != nil {
 		return nil, 0, fmt.Errorf("failed to get liked videos: %w", err)
 	}
@@ -148,32 +148,32 @@ func (r *LikeRepository) GetUserLikedVideos(ctx context.Context, userID uuid.UUI
 	return videos, total, nil
 }
 
-// BatchCheckVideoLikes checks if a user has liked multiple videos
-func (r *LikeRepository) BatchCheckVideoLikes(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
-	if len(videoIDs) == 0 {
+// BatchCheckContentLikes checks if a user has liked multiple videos
+func (r *LikeRepository) BatchCheckContentLikes(ctx context.Context, userID uuid.UUID, contentIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	if len(contentIDs) == 0 {
 		return make(map[uuid.UUID]bool), nil
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT video_id FROM video_likes 
-		WHERE user_id = ? AND video_id IN (?)
-	`, userID, videoIDs)
+		SELECT content_id FROM content_likes 
+		WHERE user_id = ? AND content_id IN (?)
+	`, userID, contentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build query: %w", err)
 	}
 
 	query = r.db.Rebind(query)
 
-	var likedVideoIDs []uuid.UUID
-	if err := r.db.SelectContext(ctx, &likedVideoIDs, query, args...); err != nil {
+	var likedContentIDs []uuid.UUID
+	if err := r.db.SelectContext(ctx, &likedContentIDs, query, args...); err != nil {
 		return nil, fmt.Errorf("failed to batch check likes: %w", err)
 	}
 
 	result := make(map[uuid.UUID]bool)
-	for _, id := range videoIDs {
+	for _, id := range contentIDs {
 		result[id] = false
 	}
-	for _, id := range likedVideoIDs {
+	for _, id := range likedContentIDs {
 		result[id] = true
 	}
 

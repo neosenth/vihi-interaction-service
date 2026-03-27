@@ -9,7 +9,7 @@ import (
 // Comment represents a comment on a video
 type Comment struct {
 	ID             uuid.UUID  `db:"id"`
-	VideoID        uuid.UUID  `db:"video_id"`
+	ContentID      uuid.UUID  `db:"content_id"`
 	UserID         uuid.UUID  `db:"user_id"`
 	ParentID       *uuid.UUID `db:"parent_id"`
 	Content        string     `db:"content"`

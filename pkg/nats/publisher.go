@@ -89,7 +89,7 @@ type BaseEvent struct {
 	EventID   string    `json:"event_id"`
 	EventType string    `json:"event_type"`
 	UserID    string    `json:"user_id,omitempty"`
-	VideoID   string    `json:"video_id"`
+	ContentID string    `json:"content_id"`
 	Timestamp time.Time `json:"timestamp"`
 }
 
@@ -149,7 +149,7 @@ type ViewEvent struct {
 	ViewID          string  `json:"view_id"`
 	SessionID       string  `json:"session_id"`
 	Source          string  `json:"source,omitempty"`
-	ReferrerVideoID string  `json:"referrer_video_id,omitempty"`
+	ReferrerContentID string `json:"referrer_content_id,omitempty"`
 	WatchTimeMs     int32   `json:"watch_time_ms"`
 	WatchPercentage float32 `json:"watch_percentage"`
 	ReplayCount     int32   `json:"replay_count"`
@@ -161,11 +161,11 @@ type ViewEvent struct {
 // BehavioralEvent represents a behavioral tracking event
 type BehavioralEvent struct {
 	BaseEvent
-	SessionID       string            `json:"session_id"`
-	ViewID          string            `json:"view_id,omitempty"`
-	BehaviorType    string            `json:"behavior_type"`
-	VideoPositionMs int32             `json:"video_position_ms"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
+	SessionID          string            `json:"session_id"`
+	ViewID             string            `json:"view_id,omitempty"`
+	BehaviorType       string            `json:"behavior_type"`
+	PlaybackPositionMs int32             `json:"playback_position_ms"`
+	Metadata           map[string]string `json:"metadata,omitempty"`
 }
 
 // PublishLikeEvent publishes a like event
@@ -179,7 +179,7 @@ func (p *Publisher) PublishLikeEvent(ctx context.Context, event LikeEvent) error
 			event.EventType = EventTypeLikeDeleted
 		}
 	}
-	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.ContentID, event.EventType, event.EventID, event)
 }
 
 // PublishCommentEvent publishes a comment event
@@ -189,7 +189,7 @@ func (p *Publisher) PublishCommentEvent(ctx context.Context, event CommentEvent)
 	if event.EventType == "" {
 		event.EventType = EventTypeCommentCreated
 	}
-	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.ContentID, event.EventType, event.EventID, event)
 }
 
 // PublishShareEvent publishes a share event
@@ -199,7 +199,7 @@ func (p *Publisher) PublishShareEvent(ctx context.Context, event ShareEvent) err
 	if event.EventType == "" {
 		event.EventType = EventTypeShareCreated
 	}
-	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.ContentID, event.EventType, event.EventID, event)
 }
 
 // PublishBookmarkEvent publishes a bookmark event.
@@ -212,7 +212,7 @@ func (p *Publisher) PublishBookmarkEvent(ctx context.Context, event BookmarkEven
 			event.EventType = EventTypeBookmarkDeleted
 		}
 	}
-	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.ContentID, event.EventType, event.EventID, event)
 }
 
 // PublishViewEvent publishes a view event
@@ -225,7 +225,7 @@ func (p *Publisher) PublishViewEvent(ctx context.Context, event ViewEvent) error
 			event.EventType = EventTypeViewCompleted
 		}
 	}
-	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.ContentID, event.EventType, event.EventID, event)
 }
 
 // PublishBehavioralEvent publishes a behavioral event
@@ -235,7 +235,7 @@ func (p *Publisher) PublishBehavioralEvent(ctx context.Context, event Behavioral
 	if event.EventType == "" {
 		event.EventType = EventTypeBehavioral
 	}
-	return p.publish(ctx, p.config.SubjectEvents, event.VideoID, event.EventType, event.EventID, event)
+	return p.publish(ctx, p.config.SubjectEvents, event.ContentID, event.EventType, event.EventID, event)
 }
 
 // PublishBehavioralEvents publishes multiple behavioral events
@@ -274,7 +274,7 @@ func (p *Publisher) PublishBehavioralEvents(ctx context.Context, events []Behavi
 			Subject: p.config.SubjectEvents,
 			Data:    ceBytes,
 			Header: nats.Header{
-				"X-Message-Key": []string{event.VideoID},
+				"X-Message-Key": []string{event.ContentID},
 				"Nats-Msg-Id":   []string{event.EventID},
 			},
 		}

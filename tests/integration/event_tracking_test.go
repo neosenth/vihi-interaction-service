@@ -22,13 +22,13 @@ import (
 // EventTrackingTestSuite tests Event Tracking APIs
 type EventTrackingTestSuite struct {
 	suite.Suite
-	db          *sqlx.DB
-	service     *service.InteractionService
-	eventRepo   *repository.EventRepository
-	testUserID  uuid.UUID
-	testVideoID uuid.UUID
-	testViewID  uuid.UUID
-	sessionID   string
+	db            *sqlx.DB
+	service       *service.InteractionService
+	eventRepo     *repository.EventRepository
+	testUserID    uuid.UUID
+	testContentID uuid.UUID
+	testViewID    uuid.UUID
+	sessionID     string
 }
 
 // SetupSuite runs once before all tests
@@ -77,16 +77,16 @@ func (suite *EventTrackingTestSuite) SetupSuite() {
 
 	// Generate test IDs
 	suite.testUserID = uuid.New()
-	suite.testVideoID = uuid.New()
+	suite.testContentID = uuid.New()
 	suite.testViewID = uuid.New()
 	suite.sessionID = uuid.NewString()
 }
 
 // SetupTest runs before each test
 func (suite *EventTrackingTestSuite) SetupTest() {
-	// Clean up video_events table
-	_, err := suite.db.Exec("DELETE FROM video_events")
-	require.NoError(suite.T(), err, "Failed to clean video_events table")
+	// Clean up content_events table
+	_, err := suite.db.Exec("DELETE FROM content_events")
+	require.NoError(suite.T(), err, "Failed to clean content_events table")
 }
 
 // TearDownSuite runs once after all tests
@@ -103,13 +103,13 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_Success() {
 
 	// Act - Track event without view_id to avoid FK constraint
 	err := suite.service.TrackVideoEvent(ctx, service.TrackVideoEventInput{
-		VideoID:         suite.testVideoID,
-		UserID:          &suite.testUserID,
-		SessionID:       suite.sessionID,
-		ViewID:          nil, // Skip view_id to avoid FK constraint
-		EventType:       "play",
-		VideoPositionMs: 1500,
-		ClientTimestamp: time.Now(),
+		ContentID:          suite.testContentID,
+		UserID:             &suite.testUserID,
+		SessionID:          suite.sessionID,
+		ViewID:             nil, // Skip view_id to avoid FK constraint
+		EventType:          "play",
+		PlaybackPositionMs: 1500,
+		ClientTimestamp:    time.Now(),
 		Metadata: map[string]string{
 			"source": "fyp",
 			"device": "iPhone",
@@ -122,17 +122,17 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_Success() {
 	// Verify database state
 	var dbEvent models.VideoEvent
 	err = suite.db.Get(&dbEvent,
-		"SELECT id, video_id, user_id, session_id, view_id, event_type, video_position_ms, client_timestamp, metadata FROM video_events WHERE session_id = $1",
+		"SELECT id, content_id, user_id, session_id, view_id, event_type, playback_position_ms, client_timestamp, metadata FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
-	assert.Equal(suite.T(), suite.testVideoID, dbEvent.VideoID)
+	assert.Equal(suite.T(), suite.testContentID, dbEvent.ContentID)
 	assert.NotNil(suite.T(), dbEvent.UserID)
 	assert.Equal(suite.T(), suite.testUserID, *dbEvent.UserID)
 	assert.Equal(suite.T(), suite.sessionID, dbEvent.SessionID)
 	assert.Nil(suite.T(), dbEvent.ViewID)
 	assert.Equal(suite.T(), "play", dbEvent.EventType)
-	assert.NotNil(suite.T(), dbEvent.VideoPositionMs)
-	assert.Equal(suite.T(), int32(1500), *dbEvent.VideoPositionMs)
+	assert.NotNil(suite.T(), dbEvent.PlaybackPositionMs)
+	assert.Equal(suite.T(), int32(1500), *dbEvent.PlaybackPositionMs)
 	assert.NotNil(suite.T(), dbEvent.Metadata)
 	assert.Equal(suite.T(), "fyp", dbEvent.Metadata["source"])
 	assert.Equal(suite.T(), "iPhone", dbEvent.Metadata["device"])
@@ -169,7 +169,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_AllEventTypes() {
 			sessionID := uuid.NewString()
 
 			err := suite.service.TrackVideoEvent(ctx, service.TrackVideoEventInput{
-				VideoID:         suite.testVideoID,
+				ContentID:       suite.testContentID,
 				UserID:          &suite.testUserID,
 				SessionID:       sessionID,
 				EventType:       tc.eventType,
@@ -181,7 +181,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_AllEventTypes() {
 			// Verify event type stored correctly
 			var eventType string
 			err = suite.db.Get(&eventType,
-				"SELECT event_type FROM video_events WHERE session_id = $1",
+				"SELECT event_type FROM content_events WHERE session_id = $1",
 				sessionID)
 			require.NoError(t, err)
 			assert.Equal(t, tc.eventType, eventType)
@@ -194,7 +194,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_InvalidEventType() {
 
 	// Act
 	err := suite.service.TrackVideoEvent(ctx, service.TrackVideoEventInput{
-		VideoID:         suite.testVideoID,
+		ContentID:       suite.testContentID,
 		UserID:          &suite.testUserID,
 		SessionID:       suite.sessionID,
 		EventType:       "invalid_event_type",
@@ -207,7 +207,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_InvalidEventType() {
 
 	// Verify no event created in database
 	var count int
-	suite.db.Get(&count, "SELECT COUNT(*) FROM video_events WHERE session_id = $1", suite.sessionID)
+	suite.db.Get(&count, "SELECT COUNT(*) FROM content_events WHERE session_id = $1", suite.sessionID)
 	assert.Equal(suite.T(), 0, count)
 }
 
@@ -216,7 +216,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_AnonymousUser() {
 
 	// Act - Track event without user ID
 	err := suite.service.TrackVideoEvent(ctx, service.TrackVideoEventInput{
-		VideoID:         suite.testVideoID,
+		ContentID:       suite.testContentID,
 		UserID:          nil,
 		SessionID:       suite.sessionID,
 		EventType:       "pause",
@@ -229,7 +229,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_AnonymousUser() {
 	// Verify database - user_id should be NULL
 	var dbEvent models.VideoEvent
 	err = suite.db.Get(&dbEvent,
-		"SELECT id, video_id, user_id, session_id, event_type FROM video_events WHERE session_id = $1",
+		"SELECT id, content_id, user_id, session_id, event_type FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
 	assert.Nil(suite.T(), dbEvent.UserID)
@@ -240,13 +240,13 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_WithoutMetadata() {
 
 	// Act
 	err := suite.service.TrackVideoEvent(ctx, service.TrackVideoEventInput{
-		VideoID:         suite.testVideoID,
-		UserID:          &suite.testUserID,
-		SessionID:       suite.sessionID,
-		EventType:       "complete",
-		VideoPositionMs: 30000,
-		ClientTimestamp: time.Now(),
-		Metadata:        nil,
+		ContentID:          suite.testContentID,
+		UserID:             &suite.testUserID,
+		SessionID:          suite.sessionID,
+		EventType:          "complete",
+		PlaybackPositionMs: 30000,
+		ClientTimestamp:    time.Now(),
+		Metadata:           nil,
 	})
 
 	// Assert
@@ -255,7 +255,7 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_WithoutMetadata() {
 	// Verify metadata is NULL in database
 	var metadata models.JSONMap
 	err = suite.db.Get(&metadata,
-		"SELECT COALESCE(metadata, '{}'::jsonb) FROM video_events WHERE session_id = $1",
+		"SELECT COALESCE(metadata, '{}'::jsonb) FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
 	assert.Empty(suite.T(), metadata)
@@ -266,24 +266,24 @@ func (suite *EventTrackingTestSuite) TestTrackVideoEvent_WithoutVideoPosition() 
 
 	// Act
 	err := suite.service.TrackVideoEvent(ctx, service.TrackVideoEventInput{
-		VideoID:         suite.testVideoID,
-		UserID:          &suite.testUserID,
-		SessionID:       suite.sessionID,
-		EventType:       "comment_open",
-		VideoPositionMs: 0, // Zero position
-		ClientTimestamp: time.Now(),
+		ContentID:          suite.testContentID,
+		UserID:             &suite.testUserID,
+		SessionID:          suite.sessionID,
+		EventType:          "comment_open",
+		PlaybackPositionMs: 0, // Zero position
+		ClientTimestamp:    time.Now(),
 	})
 
 	// Assert
 	assert.NoError(suite.T(), err)
 
-	// Verify video_position_ms is NULL in database
+	// Verify playback_position_ms is NULL in database
 	var dbEvent models.VideoEvent
 	err = suite.db.Get(&dbEvent,
-		"SELECT video_position_ms FROM video_events WHERE session_id = $1",
+		"SELECT playback_position_ms FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
-	assert.Nil(suite.T(), dbEvent.VideoPositionMs)
+	assert.Nil(suite.T(), dbEvent.PlaybackPositionMs)
 }
 
 // ==================== BATCH TRACK EVENTS TESTS ====================
@@ -294,25 +294,25 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_Success() {
 	// Arrange - Create multiple events
 	events := []service.TrackVideoEventInput{
 		{
-			VideoID:         suite.testVideoID,
-			UserID:          &suite.testUserID,
-			EventType:       "play",
-			VideoPositionMs: 0,
-			ClientTimestamp: time.Now(),
+			ContentID:          suite.testContentID,
+			UserID:             &suite.testUserID,
+			EventType:          "play",
+			PlaybackPositionMs: 0,
+			ClientTimestamp:    time.Now(),
 		},
 		{
-			VideoID:         suite.testVideoID,
-			UserID:          &suite.testUserID,
-			EventType:       "pause",
-			VideoPositionMs: 5000,
-			ClientTimestamp: time.Now(),
+			ContentID:          suite.testContentID,
+			UserID:             &suite.testUserID,
+			EventType:          "pause",
+			PlaybackPositionMs: 5000,
+			ClientTimestamp:    time.Now(),
 		},
 		{
-			VideoID:         suite.testVideoID,
-			UserID:          &suite.testUserID,
-			EventType:       "resume",
-			VideoPositionMs: 5000,
-			ClientTimestamp: time.Now(),
+			ContentID:          suite.testContentID,
+			UserID:             &suite.testUserID,
+			EventType:          "resume",
+			PlaybackPositionMs: 5000,
+			ClientTimestamp:    time.Now(),
 		},
 	}
 
@@ -330,7 +330,7 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_Success() {
 	// Verify database state
 	var count int
 	err = suite.db.Get(&count,
-		"SELECT COUNT(*) FROM video_events WHERE session_id = $1",
+		"SELECT COUNT(*) FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 3, count)
@@ -342,25 +342,25 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithInvalidEvents() {
 	// Arrange - Mix valid and invalid events
 	events := []service.TrackVideoEventInput{
 		{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &suite.testUserID,
 			EventType:       "play",
 			ClientTimestamp: time.Now(),
 		},
 		{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &suite.testUserID,
 			EventType:       "invalid_type", // Invalid
 			ClientTimestamp: time.Now(),
 		},
 		{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &suite.testUserID,
 			EventType:       "pause",
 			ClientTimestamp: time.Now(),
 		},
 		{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &suite.testUserID,
 			EventType:       "another_invalid", // Invalid
 			ClientTimestamp: time.Now(),
@@ -381,7 +381,7 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithInvalidEvents() {
 	// Verify only valid events in database
 	var count int
 	err = suite.db.Get(&count,
-		"SELECT COUNT(*) FROM video_events WHERE session_id = $1",
+		"SELECT COUNT(*) FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 2, count, "Only valid events should be stored")
@@ -409,11 +409,11 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_LargeBatch() {
 	events := make([]service.TrackVideoEventInput, 100)
 	for i := 0; i < 100; i++ {
 		events[i] = service.TrackVideoEventInput{
-			VideoID:         suite.testVideoID,
-			UserID:          &suite.testUserID,
-			EventType:       "play",
-			VideoPositionMs: int32(i * 100),
-			ClientTimestamp: time.Now(),
+			ContentID:          suite.testContentID,
+			UserID:             &suite.testUserID,
+			EventType:          "play",
+			PlaybackPositionMs: int32(i * 100),
+			ClientTimestamp:    time.Now(),
 		}
 	}
 
@@ -431,7 +431,7 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_LargeBatch() {
 	// Verify database count
 	var count int
 	err = suite.db.Get(&count,
-		"SELECT COUNT(*) FROM video_events WHERE session_id = $1",
+		"SELECT COUNT(*) FROM content_events WHERE session_id = $1",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 100, count)
@@ -443,7 +443,7 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithMetadata() {
 	// Arrange
 	events := []service.TrackVideoEventInput{
 		{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &suite.testUserID,
 			EventType:       "profile_tap",
 			ClientTimestamp: time.Now(),
@@ -453,7 +453,7 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithMetadata() {
 			},
 		},
 		{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &suite.testUserID,
 			EventType:       "hashtag_tap",
 			ClientTimestamp: time.Now(),
@@ -477,7 +477,7 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithMetadata() {
 	// Verify metadata stored correctly
 	var dbEvents []models.VideoEvent
 	err = suite.db.Select(&dbEvents,
-		"SELECT event_type, metadata FROM video_events WHERE session_id = $1 ORDER BY server_timestamp",
+		"SELECT event_type, metadata FROM content_events WHERE session_id = $1 ORDER BY server_timestamp",
 		suite.sessionID)
 	require.NoError(suite.T(), err)
 	assert.Len(suite.T(), dbEvents, 2)

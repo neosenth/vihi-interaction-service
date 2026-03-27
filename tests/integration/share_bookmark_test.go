@@ -27,7 +27,7 @@ type ShareBookmarkTestSuite struct {
 	shareRepo     *repository.ShareRepository
 	bookmarkRepo  *repository.BookmarkRepository
 	testUserID    uuid.UUID
-	testVideoID   uuid.UUID
+	testContentID uuid.UUID
 	anotherUserID uuid.UUID
 }
 
@@ -76,7 +76,7 @@ func (suite *ShareBookmarkTestSuite) SetupSuite() {
 
 	// Create test users
 	suite.testUserID = uuid.New()
-	suite.testVideoID = uuid.New()
+	suite.testContentID = uuid.New()
 	suite.anotherUserID = uuid.New()
 }
 
@@ -88,7 +88,7 @@ func (suite *ShareBookmarkTestSuite) TearDownSuite() {
 // SetupTest runs before each test
 func (suite *ShareBookmarkTestSuite) SetupTest() {
 	// Clear tables
-	_, err := suite.db.Exec("DELETE FROM video_shares")
+	_, err := suite.db.Exec("DELETE FROM content_shares")
 	require.NoError(suite.T(), err)
 	_, err = suite.db.Exec("DELETE FROM bookmarks")
 	require.NoError(suite.T(), err)
@@ -101,7 +101,7 @@ func (suite *ShareBookmarkTestSuite) TestShareVideo_Success() {
 	ctx := context.Background()
 
 	// Act - Share video
-	count, err := suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "twitter", nil)
+	count, err := suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "twitter", nil)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -110,16 +110,16 @@ func (suite *ShareBookmarkTestSuite) TestShareVideo_Success() {
 	// Verify in database
 	var dbCount int
 	err = suite.db.Get(&dbCount,
-		"SELECT COUNT(*) FROM video_shares WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT COUNT(*) FROM content_shares WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 1, dbCount)
 
 	// Verify platform is stored
 	var platform string
 	err = suite.db.Get(&platform,
-		"SELECT platform FROM video_shares WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT platform FROM content_shares WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), "twitter", platform)
 }
@@ -129,7 +129,7 @@ func (suite *ShareBookmarkTestSuite) TestShareVideo_WithRecipient() {
 	ctx := context.Background()
 
 	// Act - Share video with recipient
-	count, err := suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "internal", &suite.anotherUserID)
+	count, err := suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "internal", &suite.anotherUserID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -138,8 +138,8 @@ func (suite *ShareBookmarkTestSuite) TestShareVideo_WithRecipient() {
 	// Verify recipient is stored
 	var recipientID uuid.UUID
 	err = suite.db.Get(&recipientID,
-		"SELECT recipient_user_id FROM video_shares WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT recipient_user_id FROM content_shares WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), suite.anotherUserID, recipientID)
 }
@@ -187,7 +187,7 @@ func (suite *ShareBookmarkTestSuite) TestShareVideo_InvalidPlatform() {
 
 	for _, tc := range testCases {
 		suite.T().Run(tc.name, func(t *testing.T) {
-			count, err := suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, tc.platform, nil)
+			count, err := suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, tc.platform, nil)
 
 			if tc.wantErr {
 				assert.Error(t, err)
@@ -205,29 +205,29 @@ func (suite *ShareBookmarkTestSuite) TestShareVideo_MultipleShares() {
 	ctx := context.Background()
 
 	// Multiple users share same video
-	count1, _ := suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "twitter", nil)
-	count2, _ := suite.service.ShareVideo(ctx, suite.anotherUserID, suite.testVideoID, "facebook", nil)
+	count1, _ := suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "twitter", nil)
+	count2, _ := suite.service.ShareVideo(ctx, suite.anotherUserID, suite.testContentID, "facebook", nil)
 
 	// Assert count increments
 	assert.Equal(suite.T(), int64(1), count1)
 	assert.Equal(suite.T(), int64(2), count2, "Count should increment")
 
 	// Same user shares again on different platform
-	count3, _ := suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "whatsapp", nil)
+	count3, _ := suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "whatsapp", nil)
 	assert.Equal(suite.T(), int64(3), count3, "Same user can share multiple times")
 }
 
-// TestGetVideoShares_Success tests getting share stats
-func (suite *ShareBookmarkTestSuite) TestGetVideoShares_Success() {
+// TestGetContentShares_Success tests getting share stats
+func (suite *ShareBookmarkTestSuite) TestGetContentShares_Success() {
 	ctx := context.Background()
 
 	// Create shares on different platforms
-	suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "twitter", nil)
-	suite.service.ShareVideo(ctx, suite.anotherUserID, suite.testVideoID, "twitter", nil)
-	suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "facebook", nil)
+	suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "twitter", nil)
+	suite.service.ShareVideo(ctx, suite.anotherUserID, suite.testContentID, "twitter", nil)
+	suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "facebook", nil)
 
 	// Get stats
-	stats, err := suite.service.GetVideoShares(ctx, suite.testVideoID)
+	stats, err := suite.service.GetContentShares(ctx, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -237,12 +237,12 @@ func (suite *ShareBookmarkTestSuite) TestGetVideoShares_Success() {
 	assert.Equal(suite.T(), int64(1), stats.PlatformBreakdown["facebook"])
 }
 
-// TestGetVideoShares_NoShares tests empty stats
-func (suite *ShareBookmarkTestSuite) TestGetVideoShares_NoShares() {
+// TestGetContentShares_NoShares tests empty stats
+func (suite *ShareBookmarkTestSuite) TestGetContentShares_NoShares() {
 	ctx := context.Background()
 
 	// Get stats for video with no shares
-	stats, err := suite.service.GetVideoShares(ctx, suite.testVideoID)
+	stats, err := suite.service.GetContentShares(ctx, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -257,7 +257,7 @@ func (suite *ShareBookmarkTestSuite) TestBookmarkVideo_Success() {
 	ctx := context.Background()
 
 	// Act - Bookmark video
-	isBookmarked, count, err := suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	isBookmarked, count, err := suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -267,16 +267,16 @@ func (suite *ShareBookmarkTestSuite) TestBookmarkVideo_Success() {
 	// Verify in database
 	var dbCount int
 	err = suite.db.Get(&dbCount,
-		"SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 1, dbCount)
 
 	// Verify created_at
 	var createdAt time.Time
 	err = suite.db.Get(&createdAt,
-		"SELECT created_at FROM bookmarks WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT created_at FROM bookmarks WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.WithinDuration(suite.T(), time.Now(), createdAt, 5*time.Second)
 }
@@ -287,7 +287,7 @@ func (suite *ShareBookmarkTestSuite) TestBookmarkVideo_WithCollection() {
 	collectionID := uuid.New()
 
 	// Act - Bookmark with collection
-	isBookmarked, _, err := suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, &collectionID)
+	isBookmarked, _, err := suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, &collectionID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -296,8 +296,8 @@ func (suite *ShareBookmarkTestSuite) TestBookmarkVideo_WithCollection() {
 	// Verify collection is stored
 	var dbCollectionID uuid.UUID
 	err = suite.db.Get(&dbCollectionID,
-		"SELECT collection_id FROM bookmarks WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT collection_id FROM bookmarks WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), collectionID, dbCollectionID)
 }
@@ -307,13 +307,13 @@ func (suite *ShareBookmarkTestSuite) TestBookmarkVideo_Toggle() {
 	ctx := context.Background()
 
 	// Bookmark
-	isBookmarked, count, err := suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	isBookmarked, count, err := suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 	require.NoError(suite.T(), err)
 	assert.True(suite.T(), isBookmarked)
 	assert.Equal(suite.T(), int64(1), count)
 
 	// Bookmark again (should toggle to unbookmark)
-	isBookmarked, count, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	isBookmarked, count, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -323,8 +323,8 @@ func (suite *ShareBookmarkTestSuite) TestBookmarkVideo_Toggle() {
 	// Verify removed from database
 	var dbCount int
 	suite.db.Get(&dbCount,
-		"SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	assert.Equal(suite.T(), 0, dbCount)
 }
 
@@ -333,10 +333,10 @@ func (suite *ShareBookmarkTestSuite) TestRemoveBookmark_Success() {
 	ctx := context.Background()
 
 	// Create bookmark first
-	suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 
 	// Remove
-	count, err := suite.service.RemoveBookmark(ctx, suite.testUserID, suite.testVideoID)
+	count, err := suite.service.RemoveBookmark(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -345,8 +345,8 @@ func (suite *ShareBookmarkTestSuite) TestRemoveBookmark_Success() {
 	// Verify removed
 	var dbCount int
 	suite.db.Get(&dbCount,
-		"SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT COUNT(*) FROM bookmarks WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	assert.Equal(suite.T(), 0, dbCount)
 }
 
@@ -355,34 +355,34 @@ func (suite *ShareBookmarkTestSuite) TestRemoveBookmark_Idempotent() {
 	ctx := context.Background()
 
 	// Remove non-existent bookmark (should not error)
-	count, err := suite.service.RemoveBookmark(ctx, suite.testUserID, suite.testVideoID)
+	count, err := suite.service.RemoveBookmark(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int64(0), count)
 }
 
-// TestIsVideoBookmarked_True tests check bookmarked status
-func (suite *ShareBookmarkTestSuite) TestIsVideoBookmarked_True() {
+// TestIsContentBookmarked_True tests check bookmarked status.
+func (suite *ShareBookmarkTestSuite) TestIsContentBookmarked_True() {
 	ctx := context.Background()
 
 	// Create bookmark
-	suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 
 	// Check
-	isBookmarked, err := suite.service.IsVideoBookmarked(ctx, suite.testUserID, suite.testVideoID)
+	isBookmarked, err := suite.service.IsContentBookmarked(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.True(suite.T(), isBookmarked)
 }
 
-// TestIsVideoBookmarked_False tests unbookmarked status
-func (suite *ShareBookmarkTestSuite) TestIsVideoBookmarked_False() {
+// TestIsContentBookmarked_False tests unbookmarked status.
+func (suite *ShareBookmarkTestSuite) TestIsContentBookmarked_False() {
 	ctx := context.Background()
 
 	// Check non-bookmarked video
-	isBookmarked, err := suite.service.IsVideoBookmarked(ctx, suite.testUserID, suite.testVideoID)
+	isBookmarked, err := suite.service.IsContentBookmarked(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -395,8 +395,8 @@ func (suite *ShareBookmarkTestSuite) TestGetUserBookmarks_Success() {
 
 	// Create 3 bookmarks
 	videos := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
-	for _, videoID := range videos {
-		_, _, err := suite.service.BookmarkVideo(ctx, suite.testUserID, videoID, nil)
+	for _, contentID := range videos {
+		_, _, err := suite.service.BookmarkVideo(ctx, suite.testUserID, contentID, nil)
 		require.NoError(suite.T(), err)
 		time.Sleep(1 * time.Millisecond)
 	}
@@ -475,7 +475,7 @@ func (suite *ShareBookmarkTestSuite) TestGetUserBookmarks_Pagination() {
 	// Verify no overlap
 	for _, b1 := range page1 {
 		for _, b2 := range page2 {
-			assert.NotEqual(suite.T(), b1.VideoID, b2.VideoID, "Pages should not overlap")
+			assert.NotEqual(suite.T(), b1.ContentID, b2.ContentID, "Pages should not overlap")
 		}
 	}
 }

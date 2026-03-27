@@ -20,12 +20,12 @@ import (
 // AnalyticsTestSuite tests Analytics APIs
 type AnalyticsTestSuite struct {
 	suite.Suite
-	db           *sqlx.DB
-	service      *service.InteractionService
-	testUserID   uuid.UUID
-	testVideoID  uuid.UUID
-	testVideo2ID uuid.UUID
-	testVideo3ID uuid.UUID
+	db            *sqlx.DB
+	service       *service.InteractionService
+	testUserID    uuid.UUID
+	testContentID uuid.UUID
+	testVideo2ID  uuid.UUID
+	testVideo3ID  uuid.UUID
 }
 
 // SetupSuite runs once before all tests
@@ -74,7 +74,7 @@ func (suite *AnalyticsTestSuite) SetupSuite() {
 
 	// Generate test IDs
 	suite.testUserID = uuid.New()
-	suite.testVideoID = uuid.New()
+	suite.testContentID = uuid.New()
 	suite.testVideo2ID = uuid.New()
 	suite.testVideo3ID = uuid.New()
 }
@@ -82,15 +82,15 @@ func (suite *AnalyticsTestSuite) SetupSuite() {
 // SetupTest runs before each test
 func (suite *AnalyticsTestSuite) SetupTest() {
 	// Clean up tables
-	_, err := suite.db.Exec("DELETE FROM video_likes")
+	_, err := suite.db.Exec("DELETE FROM content_likes")
 	require.NoError(suite.T(), err)
 	_, err = suite.db.Exec("DELETE FROM comments")
 	require.NoError(suite.T(), err)
-	_, err = suite.db.Exec("DELETE FROM video_shares")
+	_, err = suite.db.Exec("DELETE FROM content_shares")
 	require.NoError(suite.T(), err)
 	_, err = suite.db.Exec("DELETE FROM bookmarks")
 	require.NoError(suite.T(), err)
-	_, err = suite.db.Exec("DELETE FROM user_video_interaction_flags")
+	_, err = suite.db.Exec("DELETE FROM user_content_interaction_flags")
 	require.NoError(suite.T(), err)
 }
 
@@ -103,18 +103,18 @@ func (suite *AnalyticsTestSuite) TearDownSuite() {
 
 // ==================== GET VIDEO INTERACTION STATE TESTS ====================
 
-func (suite *AnalyticsTestSuite) TestGetVideoInteractionState_WithInteractions() {
+func (suite *AnalyticsTestSuite) TestGetContentInteractionState_WithInteractions() {
 	ctx := context.Background()
 
 	// Arrange - Create some interactions
-	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testVideoID)
+	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 
-	_, _, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	_, _, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 	require.NoError(suite.T(), err)
 
 	// Act
-	state, err := suite.service.GetVideoInteractionState(ctx, suite.testUserID, suite.testVideoID)
+	state, err := suite.service.GetContentInteractionState(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -126,11 +126,11 @@ func (suite *AnalyticsTestSuite) TestGetVideoInteractionState_WithInteractions()
 	assert.Equal(suite.T(), int64(1), state.BookmarkCount)
 }
 
-func (suite *AnalyticsTestSuite) TestGetVideoInteractionState_NoInteractions() {
+func (suite *AnalyticsTestSuite) TestGetContentInteractionState_NoInteractions() {
 	ctx := context.Background()
 
 	// Act - Check video with no interactions
-	state, err := suite.service.GetVideoInteractionState(ctx, suite.testUserID, suite.testVideoID)
+	state, err := suite.service.GetContentInteractionState(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -144,15 +144,15 @@ func (suite *AnalyticsTestSuite) TestGetVideoInteractionState_NoInteractions() {
 	assert.Equal(suite.T(), int64(0), state.BookmarkCount)
 }
 
-func (suite *AnalyticsTestSuite) TestGetVideoInteractionState_WithComments() {
+func (suite *AnalyticsTestSuite) TestGetContentInteractionState_WithComments() {
 	ctx := context.Background()
 
 	// Arrange - Add a comment
-	_, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Great video!", nil)
+	_, err := suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Great video!", nil)
 	require.NoError(suite.T(), err)
 
 	// Act
-	state, err := suite.service.GetVideoInteractionState(ctx, suite.testUserID, suite.testVideoID)
+	state, err := suite.service.GetContentInteractionState(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -162,28 +162,28 @@ func (suite *AnalyticsTestSuite) TestGetVideoInteractionState_WithComments() {
 
 // ==================== BATCH GET VIDEO INTERACTION STATES TESTS ====================
 
-func (suite *AnalyticsTestSuite) TestBatchGetVideoInteractionStates_MultipleVideos() {
+func (suite *AnalyticsTestSuite) TestBatchGetContentInteractionStates_MultipleVideos() {
 	ctx := context.Background()
 
 	// Arrange - Like video 1, bookmark video 2
-	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testVideoID)
+	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 
 	_, _, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideo2ID, nil)
 	require.NoError(suite.T(), err)
 
-	videoIDs := []uuid.UUID{suite.testVideoID, suite.testVideo2ID, suite.testVideo3ID}
+	contentIDs := []uuid.UUID{suite.testContentID, suite.testVideo2ID, suite.testVideo3ID}
 
 	// Act
-	states, err := suite.service.BatchGetVideoInteractionStates(ctx, suite.testUserID, videoIDs)
+	states, err := suite.service.BatchGetContentInteractionStates(ctx, suite.testUserID, contentIDs)
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), states, 3, "Should return states for all 3 videos")
 
 	// Video 1 should be liked
-	assert.True(suite.T(), states[suite.testVideoID].IsLiked)
-	assert.False(suite.T(), states[suite.testVideoID].IsBookmarked)
+	assert.True(suite.T(), states[suite.testContentID].IsLiked)
+	assert.False(suite.T(), states[suite.testContentID].IsBookmarked)
 
 	// Video 2 should be bookmarked
 	assert.False(suite.T(), states[suite.testVideo2ID].IsLiked)
@@ -194,36 +194,36 @@ func (suite *AnalyticsTestSuite) TestBatchGetVideoInteractionStates_MultipleVide
 	assert.False(suite.T(), states[suite.testVideo3ID].IsBookmarked)
 }
 
-func (suite *AnalyticsTestSuite) TestBatchGetVideoInteractionStates_EmptyList() {
+func (suite *AnalyticsTestSuite) TestBatchGetContentInteractionStates_EmptyList() {
 	ctx := context.Background()
 
 	// Act
-	states, err := suite.service.BatchGetVideoInteractionStates(ctx, suite.testUserID, []uuid.UUID{})
+	states, err := suite.service.BatchGetContentInteractionStates(ctx, suite.testUserID, []uuid.UUID{})
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.Empty(suite.T(), states, "Should return empty map for empty input")
 }
 
-func (suite *AnalyticsTestSuite) TestBatchGetVideoInteractionStates_SingleVideo() {
+func (suite *AnalyticsTestSuite) TestBatchGetContentInteractionStates_SingleVideo() {
 	ctx := context.Background()
 
 	// Arrange - Like video
-	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testVideoID)
+	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 
 	// Act
-	states, err := suite.service.BatchGetVideoInteractionStates(ctx, suite.testUserID, []uuid.UUID{suite.testVideoID})
+	states, err := suite.service.BatchGetContentInteractionStates(ctx, suite.testUserID, []uuid.UUID{suite.testContentID})
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.Len(suite.T(), states, 1)
-	assert.True(suite.T(), states[suite.testVideoID].IsLiked)
+	assert.True(suite.T(), states[suite.testContentID].IsLiked)
 }
 
 // ==================== GET VIDEO ENGAGEMENT STATS TESTS ====================
 
-func (suite *AnalyticsTestSuite) TestGetVideoEngagementStats_WithData() {
+func (suite *AnalyticsTestSuite) TestGetContentEngagementStats_WithData() {
 	ctx := context.Background()
 
 	// Arrange - Create interactions from multiple users
@@ -231,50 +231,50 @@ func (suite *AnalyticsTestSuite) TestGetVideoEngagementStats_WithData() {
 	user3ID := uuid.New()
 
 	// 3 likes
-	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testVideoID)
+	_, _, err := suite.service.LikeVideo(ctx, suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
-	_, _, err = suite.service.LikeVideo(ctx, user2ID, suite.testVideoID)
+	_, _, err = suite.service.LikeVideo(ctx, user2ID, suite.testContentID)
 	require.NoError(suite.T(), err)
-	_, _, err = suite.service.LikeVideo(ctx, user3ID, suite.testVideoID)
+	_, _, err = suite.service.LikeVideo(ctx, user3ID, suite.testContentID)
 	require.NoError(suite.T(), err)
 
 	// 2 bookmarks
-	_, _, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testVideoID, nil)
+	_, _, err = suite.service.BookmarkVideo(ctx, suite.testUserID, suite.testContentID, nil)
 	require.NoError(suite.T(), err)
-	_, _, err = suite.service.BookmarkVideo(ctx, user2ID, suite.testVideoID, nil)
+	_, _, err = suite.service.BookmarkVideo(ctx, user2ID, suite.testContentID, nil)
 	require.NoError(suite.T(), err)
 
 	// 1 comment
-	_, err = suite.service.CreateComment(ctx, suite.testUserID, suite.testVideoID, "Nice!", nil)
+	_, err = suite.service.CreateComment(ctx, suite.testUserID, suite.testContentID, "Nice!", nil)
 	require.NoError(suite.T(), err)
 
 	// 1 share
-	_, err = suite.service.ShareVideo(ctx, suite.testUserID, suite.testVideoID, "whatsapp", nil)
+	_, err = suite.service.ShareVideo(ctx, suite.testUserID, suite.testContentID, "whatsapp", nil)
 	require.NoError(suite.T(), err)
 
 	// Act
-	stats, err := suite.service.GetVideoEngagementStats(ctx, suite.testVideoID)
+	stats, err := suite.service.GetContentEngagementStats(ctx, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), stats)
-	assert.Equal(suite.T(), suite.testVideoID, stats.VideoID)
+	assert.Equal(suite.T(), suite.testContentID, stats.ContentID)
 	assert.Equal(suite.T(), int64(3), stats.LikeCount)
 	assert.Equal(suite.T(), int64(1), stats.CommentCount)
 	assert.Equal(suite.T(), int64(1), stats.ShareCount)
 	assert.Equal(suite.T(), int64(2), stats.BookmarkCount)
 }
 
-func (suite *AnalyticsTestSuite) TestGetVideoEngagementStats_NoData() {
+func (suite *AnalyticsTestSuite) TestGetContentEngagementStats_NoData() {
 	ctx := context.Background()
 
 	// Act - Get stats for video with no interactions
-	stats, err := suite.service.GetVideoEngagementStats(ctx, suite.testVideoID)
+	stats, err := suite.service.GetContentEngagementStats(ctx, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.NotNil(suite.T(), stats)
-	assert.Equal(suite.T(), suite.testVideoID, stats.VideoID)
+	assert.Equal(suite.T(), suite.testContentID, stats.ContentID)
 	assert.Equal(suite.T(), int64(0), stats.LikeCount)
 	assert.Equal(suite.T(), int64(0), stats.CommentCount)
 	assert.Equal(suite.T(), int64(0), stats.ShareCount)

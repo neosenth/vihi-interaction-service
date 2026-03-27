@@ -7,18 +7,18 @@ import (
 	"github.com/google/uuid"
 )
 
-// VideoEvent represents a behavioral event during video playback
-type VideoEvent struct {
-	ID              uuid.UUID  `db:"id"`
-	VideoID         uuid.UUID  `db:"video_id"`
-	UserID          *uuid.UUID `db:"user_id"`
-	SessionID       string     `db:"session_id"`
-	ViewID          *uuid.UUID `db:"view_id"`
-	EventType       string     `db:"event_type"`
-	VideoPositionMs *int32     `db:"video_position_ms"`
-	ClientTimestamp time.Time  `db:"client_timestamp"`
-	ServerTimestamp time.Time  `db:"server_timestamp"`
-	Metadata        JSONMap    `db:"metadata"`
+// ContentEvent represents a behavioral event during video playback
+type ContentEvent struct {
+	ID                 uuid.UUID  `db:"id"`
+	ContentID          uuid.UUID  `db:"content_id"`
+	UserID             *uuid.UUID `db:"user_id"`
+	SessionID          string     `db:"session_id"`
+	ViewID             *uuid.UUID `db:"view_id"`
+	EventType          string     `db:"event_type"`
+	PlaybackPositionMs *int32     `db:"playback_position_ms"`
+	ClientTimestamp    time.Time  `db:"client_timestamp"`
+	ServerTimestamp    time.Time  `db:"server_timestamp"`
+	Metadata           JSONMap    `db:"metadata"`
 }
 
 // JSONMap is a custom type for JSONB columns
@@ -37,31 +37,31 @@ func (j *JSONMap) Scan(value interface{}) error {
 	return json.Unmarshal(bytes, j)
 }
 
-// VideoEventType represents different types of video events
-type VideoEventType string
+// ContentEventType represents different types of video events
+type ContentEventType string
 
 const (
-	EventTypePlay            VideoEventType = "play"
-	EventTypePause           VideoEventType = "pause"
-	EventTypeResume          VideoEventType = "resume"
-	EventTypeSeek            VideoEventType = "seek"
-	EventTypeReplay          VideoEventType = "replay"
-	EventTypeSkip            VideoEventType = "skip"
-	EventTypeComplete        VideoEventType = "complete"
-	EventTypeSoundOn         VideoEventType = "sound_on"
-	EventTypeSoundOff        VideoEventType = "sound_off"
-	EventTypeFullscreenEnter VideoEventType = "fullscreen_enter"
-	EventTypeFullscreenExit  VideoEventType = "fullscreen_exit"
-	EventTypeShareIntent     VideoEventType = "share_intent"
-	EventTypeCommentOpen     VideoEventType = "comment_open"
-	EventTypeProfileTap      VideoEventType = "profile_tap"
-	EventTypeHashtagTap      VideoEventType = "hashtag_tap"
-	EventTypeSoundTap        VideoEventType = "sound_tap"
-	EventTypeLoop            VideoEventType = "loop"
+	EventTypePlay            ContentEventType = "play"
+	EventTypePause           ContentEventType = "pause"
+	EventTypeResume          ContentEventType = "resume"
+	EventTypeSeek            ContentEventType = "seek"
+	EventTypeReplay          ContentEventType = "replay"
+	EventTypeSkip            ContentEventType = "skip"
+	EventTypeComplete        ContentEventType = "complete"
+	EventTypeSoundOn         ContentEventType = "sound_on"
+	EventTypeSoundOff        ContentEventType = "sound_off"
+	EventTypeFullscreenEnter ContentEventType = "fullscreen_enter"
+	EventTypeFullscreenExit  ContentEventType = "fullscreen_exit"
+	EventTypeShareIntent     ContentEventType = "share_intent"
+	EventTypeCommentOpen     ContentEventType = "comment_open"
+	EventTypeProfileTap      ContentEventType = "profile_tap"
+	EventTypeHashtagTap      ContentEventType = "hashtag_tap"
+	EventTypeSoundTap        ContentEventType = "sound_tap"
+	EventTypeLoop            ContentEventType = "loop"
 )
 
 // ValidEventTypes contains all valid event types
-var ValidEventTypes = map[VideoEventType]bool{
+var ValidEventTypes = map[ContentEventType]bool{
 	EventTypePlay:            true,
 	EventTypePause:           true,
 	EventTypeResume:          true,
@@ -83,12 +83,12 @@ var ValidEventTypes = map[VideoEventType]bool{
 
 // IsValidEventType checks if an event type is valid
 func IsValidEventType(eventType string) bool {
-	return ValidEventTypes[VideoEventType(eventType)]
+	return ValidEventTypes[ContentEventType(eventType)]
 }
 
 // IsHighValueEvent returns true if this event type is high-value for recommendations
-func IsHighValueEvent(eventType VideoEventType) bool {
-	highValueEvents := map[VideoEventType]bool{
+func IsHighValueEvent(eventType ContentEventType) bool {
+	highValueEvents := map[ContentEventType]bool{
 		EventTypeReplay:      true,
 		EventTypeComplete:    true,
 		EventTypeShareIntent: true,
@@ -98,8 +98,8 @@ func IsHighValueEvent(eventType VideoEventType) bool {
 }
 
 // IsNegativeSignal returns true if this event type indicates disinterest
-func IsNegativeSignal(eventType VideoEventType) bool {
-	negativeEvents := map[VideoEventType]bool{
+func IsNegativeSignal(eventType ContentEventType) bool {
+	negativeEvents := map[ContentEventType]bool{
 		EventTypeSkip: true,
 	}
 	return negativeEvents[eventType]

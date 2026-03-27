@@ -14,41 +14,41 @@ import (
 )
 
 // View deduplication key format
-const viewDedupeKeyFormat = "view:%s:%s" // view:{user_id}:{video_id}
+const viewDedupeKeyFormat = "view:%s:%s" // view:{user_id}:{content_id}
 
 // ==================== VIEW TRACKING ====================
 
-// TrackVideoViewInput holds input for tracking a view
-type TrackVideoViewInput struct {
-	VideoID         uuid.UUID
-	UserID          *uuid.UUID
-	SessionID       string
-	Source          string
-	ReferrerVideoID *uuid.UUID
-	DeviceType      string
-	AppVersion      string
-	CountryCode     string
+// TrackContentViewInput holds input for tracking a view
+type TrackContentViewInput struct {
+	ContentID         uuid.UUID
+	UserID            *uuid.UUID
+	SessionID         string
+	Source            string
+	ReferrerContentID *uuid.UUID
+	DeviceType        string
+	AppVersion        string
+	CountryCode       string
 }
 
-// TrackVideoViewOutput holds output from tracking a view
-type TrackVideoViewOutput struct {
+// TrackContentViewOutput holds output from tracking a view
+type TrackContentViewOutput struct {
 	ViewID    uuid.UUID
 	IsNewView bool
 }
 
-// TrackVideoView tracks a video view session
-func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVideoViewInput) (*TrackVideoViewOutput, error) {
+// TrackContentView tracks a video view session
+func (s *InteractionService) TrackContentView(ctx context.Context, input TrackContentViewInput) (*TrackContentViewOutput, error) {
 	if input.SessionID == "" {
 		return nil, errutil.ErrInvalidSessionID
 	}
 
 	// Check for existing view session (deduplication)
 	var isNewView bool
-	var existingView *models.VideoView
+	var existingView *models.ContentView
 
 	if input.UserID != nil {
 		// Check Redis for recent view (30-min window)
-		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.VideoID.String())
+		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
 		exists, _ := s.redis.Exists(ctx, dedupeKey).Result()
 
 		if exists > 0 {
@@ -64,14 +64,14 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 
 		if existingView == nil {
 			// Also check database for recent views
-			existingView, _ = s.viewRepo.GetRecentViewByUserAndVideo(ctx, *input.UserID, input.VideoID, s.config.ViewSessionWindow)
+			existingView, _ = s.viewRepo.GetRecentViewByUserAndContent(ctx, *input.UserID, input.ContentID, s.config.ViewSessionWindow)
 		}
 	}
 
 	if existingView != nil {
 		// Continue existing session
 		isNewView = false
-		return &TrackVideoViewOutput{
+		return &TrackContentViewOutput{
 			ViewID:    existingView.ID,
 			IsNewView: false,
 		}, nil
@@ -79,12 +79,12 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 
 	// Create new view
 	isNewView = true
-	view := &models.VideoView{
-		VideoID:         input.VideoID,
-		UserID:          input.UserID,
-		SessionID:       input.SessionID,
-		ReferrerVideoID: input.ReferrerVideoID,
-		IsSoundOn:       true, // Default
+	view := &models.ContentView{
+		ContentID:         input.ContentID,
+		UserID:            input.UserID,
+		SessionID:         input.SessionID,
+		ReferrerContentID: input.ReferrerContentID,
+		IsSoundOn:         true, // Default
 	}
 
 	if input.Source != "" {
@@ -106,7 +106,7 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 
 	// Store in Redis for deduplication
 	if input.UserID != nil {
-		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.VideoID.String())
+		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
 		s.redis.Set(ctx, dedupeKey, view.ID.String(), s.config.ViewSessionWindow)
 	}
 
@@ -116,7 +116,7 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 			event := natspkg.ViewEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeViewStarted,
-					VideoID:   input.VideoID.String(),
+					ContentID: input.ContentID.String(),
 				},
 				ViewID:    view.ID.String(),
 				SessionID: input.SessionID,
@@ -126,8 +126,8 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 			if input.UserID != nil {
 				event.UserID = input.UserID.String()
 			}
-			if input.ReferrerVideoID != nil {
-				event.ReferrerVideoID = input.ReferrerVideoID.String()
+			if input.ReferrerContentID != nil {
+				event.ReferrerContentID = input.ReferrerContentID.String()
 			}
 			if err := s.natsPublisher.PublishViewEvent(context.Background(), event); err != nil {
 				slog.Error("Failed to publish view event", "error", err)
@@ -135,7 +135,7 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 		}()
 	}
 
-	return &TrackVideoViewOutput{
+	return &TrackContentViewOutput{
 		ViewID:    view.ID,
 		IsNewView: isNewView,
 	}, nil
@@ -145,7 +145,7 @@ func (s *InteractionService) TrackVideoView(ctx context.Context, input TrackVide
 type UpdateViewProgressInput struct {
 	ViewID          uuid.UUID
 	WatchTimeMs     int32
-	VideoDurationMs int32
+	MediaDurationMs int32
 	WatchPercentage float32
 	IsSoundOn       bool
 	IsFullscreen    bool
@@ -155,8 +155,8 @@ type UpdateViewProgressInput struct {
 func (s *InteractionService) UpdateViewProgress(ctx context.Context, input UpdateViewProgressInput) error {
 	// Calculate percentage if not provided
 	watchPercentage := input.WatchPercentage
-	if watchPercentage == 0 && input.VideoDurationMs > 0 {
-		watchPercentage = float32(input.WatchTimeMs) / float32(input.VideoDurationMs)
+	if watchPercentage == 0 && input.MediaDurationMs > 0 {
+		watchPercentage = float32(input.WatchTimeMs) / float32(input.MediaDurationMs)
 	}
 
 	return s.viewRepo.UpdateProgress(ctx, input.ViewID, input.WatchTimeMs, watchPercentage, input.IsSoundOn, input.IsFullscreen)
@@ -194,7 +194,7 @@ func (s *InteractionService) CompleteViewSession(ctx context.Context, input Comp
 			event := natspkg.ViewEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeViewCompleted,
-					VideoID:   view.VideoID.String(),
+					ContentID: view.ContentID.String(),
 				},
 				ViewID:          input.ViewID.String(),
 				SessionID:       view.SessionID,
@@ -221,27 +221,27 @@ func (s *InteractionService) CompleteViewSession(ctx context.Context, input Comp
 
 // ==================== BEHAVIORAL EVENT TRACKING ====================
 
-// TrackVideoEventInput holds input for tracking a video event
-type TrackVideoEventInput struct {
-	VideoID         uuid.UUID
-	UserID          *uuid.UUID
-	SessionID       string
-	ViewID          *uuid.UUID
-	EventType       string
-	VideoPositionMs int32
-	ClientTimestamp time.Time
-	Metadata        map[string]string
+// TrackContentEventInput holds input for tracking a video event
+type TrackContentEventInput struct {
+	ContentID          uuid.UUID
+	UserID             *uuid.UUID
+	SessionID          string
+	ViewID             *uuid.UUID
+	EventType          string
+	PlaybackPositionMs int32
+	ClientTimestamp    time.Time
+	Metadata           map[string]string
 }
 
-// TrackVideoEvent tracks a single video event
-func (s *InteractionService) TrackVideoEvent(ctx context.Context, input TrackVideoEventInput) error {
+// TrackContentEvent tracks a single video event
+func (s *InteractionService) TrackContentEvent(ctx context.Context, input TrackContentEventInput) error {
 	// Validate event type
 	if err := ValidateEventType(input.EventType); err != nil {
 		return err
 	}
 
-	event := &models.VideoEvent{
-		VideoID:         input.VideoID,
+	event := &models.ContentEvent{
+		ContentID:       input.ContentID,
 		UserID:          input.UserID,
 		SessionID:       input.SessionID,
 		ViewID:          input.ViewID,
@@ -249,8 +249,8 @@ func (s *InteractionService) TrackVideoEvent(ctx context.Context, input TrackVid
 		ClientTimestamp: input.ClientTimestamp,
 	}
 
-	if input.VideoPositionMs > 0 {
-		event.VideoPositionMs = &input.VideoPositionMs
+	if input.PlaybackPositionMs > 0 {
+		event.PlaybackPositionMs = &input.PlaybackPositionMs
 	}
 
 	if len(input.Metadata) > 0 {
@@ -270,12 +270,12 @@ func (s *InteractionService) TrackVideoEvent(ctx context.Context, input TrackVid
 			natsEvent := natspkg.BehavioralEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeBehavioral,
-					VideoID:   input.VideoID.String(),
+					ContentID: input.ContentID.String(),
 				},
-				SessionID:       input.SessionID,
-				BehaviorType:    input.EventType,
-				VideoPositionMs: input.VideoPositionMs,
-				Metadata:        input.Metadata,
+				SessionID:          input.SessionID,
+				BehaviorType:       input.EventType,
+				PlaybackPositionMs: input.PlaybackPositionMs,
+				Metadata:           input.Metadata,
 			}
 			if input.UserID != nil {
 				natsEvent.UserID = input.UserID.String()
@@ -294,7 +294,7 @@ func (s *InteractionService) TrackVideoEvent(ctx context.Context, input TrackVid
 
 // BatchTrackEventsInput holds input for batch event tracking
 type BatchTrackEventsInput struct {
-	Events    []TrackVideoEventInput
+	Events    []TrackContentEventInput
 	SessionID string
 }
 
@@ -304,7 +304,7 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 		return 0, 0, nil
 	}
 
-	events := make([]*models.VideoEvent, 0, len(input.Events))
+	events := make([]*models.ContentEvent, 0, len(input.Events))
 	natsEvents := make([]natspkg.BehavioralEvent, 0, len(input.Events))
 	rejected := 0
 
@@ -315,8 +315,8 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 			continue
 		}
 
-		event := &models.VideoEvent{
-			VideoID:         e.VideoID,
+		event := &models.ContentEvent{
+			ContentID:       e.ContentID,
 			UserID:          e.UserID,
 			SessionID:       input.SessionID,
 			ViewID:          e.ViewID,
@@ -324,8 +324,8 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 			ClientTimestamp: e.ClientTimestamp,
 		}
 
-		if e.VideoPositionMs > 0 {
-			event.VideoPositionMs = &e.VideoPositionMs
+		if e.PlaybackPositionMs > 0 {
+			event.PlaybackPositionMs = &e.PlaybackPositionMs
 		}
 
 		if len(e.Metadata) > 0 {
@@ -341,12 +341,12 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 		natsEvent := natspkg.BehavioralEvent{
 			BaseEvent: natspkg.BaseEvent{
 				EventType: natspkg.EventTypeBehavioral,
-				VideoID:   e.VideoID.String(),
+				ContentID: e.ContentID.String(),
 			},
-			SessionID:       input.SessionID,
-			BehaviorType:    e.EventType,
-			VideoPositionMs: e.VideoPositionMs,
-			Metadata:        e.Metadata,
+			SessionID:          input.SessionID,
+			BehaviorType:       e.EventType,
+			PlaybackPositionMs: e.PlaybackPositionMs,
+			Metadata:           e.Metadata,
 		}
 		if e.UserID != nil {
 			natsEvent.UserID = e.UserID.String()
@@ -377,64 +377,64 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 
 // ==================== ANALYTICS ====================
 
-// GetVideoInteractionState returns all interaction states for a video
-func (s *InteractionService) GetVideoInteractionState(ctx context.Context, userID, videoID uuid.UUID) (*models.VideoInteractionState, error) {
-	state := &models.VideoInteractionState{}
+// GetContentInteractionState returns all interaction states for a video
+func (s *InteractionService) GetContentInteractionState(ctx context.Context, userID, contentID uuid.UUID) (*models.ContentInteractionState, error) {
+	state := &models.ContentInteractionState{}
 	if s.flagsRepo != nil {
-		m, _ := s.flagsRepo.GetBatch(ctx, userID, []uuid.UUID{videoID})
-		if st := m[videoID]; st != nil {
+		m, _ := s.flagsRepo.GetBatch(ctx, userID, []uuid.UUID{contentID})
+		if st := m[contentID]; st != nil {
 			state.IsLiked = st.IsLiked
 			state.IsBookmarked = st.IsBookmarked
 			state.HasCommented = st.HasCommented
 		}
 	} else {
-		isLiked, _ := s.likeRepo.IsVideoLiked(ctx, userID, videoID)
+		isLiked, _ := s.likeRepo.IsContentLiked(ctx, userID, contentID)
 		state.IsLiked = isLiked
-		isBookmarked, _ := s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
+		isBookmarked, _ := s.bookmarkRepo.IsBookmarked(ctx, userID, contentID)
 		state.IsBookmarked = isBookmarked
-		hasCommented, _ := s.commentRepo.HasUserCommented(ctx, userID, videoID)
+		hasCommented, _ := s.commentRepo.HasUserCommented(ctx, userID, contentID)
 		state.HasCommented = hasCommented
 	}
 
 	// Get counts
-	likeCount, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
+	likeCount, _ := s.likeRepo.GetContentLikeCount(ctx, contentID)
 	state.LikeCount = likeCount
 
-	commentCount, _ := s.commentRepo.GetVideoCommentCount(ctx, videoID)
+	commentCount, _ := s.commentRepo.GetContentCommentCount(ctx, contentID)
 	state.CommentCount = commentCount
 
-	shareCount, _ := s.shareRepo.GetVideoShareCount(ctx, videoID)
+	shareCount, _ := s.shareRepo.GetContentShareCount(ctx, contentID)
 	state.ShareCount = shareCount
 
-	bookmarkCount, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+	bookmarkCount, _ := s.bookmarkRepo.GetContentBookmarkCount(ctx, contentID)
 	state.BookmarkCount = bookmarkCount
 
-	viewCount, _ := s.viewRepo.GetVideoViewCount(ctx, videoID)
+	viewCount, _ := s.viewRepo.GetContentViewCount(ctx, contentID)
 	state.ViewCount = viewCount
 
 	return state, nil
 }
 
-// BatchGetVideoInteractionStates returns interaction states for multiple videos (single read from user_video_interaction_flags).
-func (s *InteractionService) BatchGetVideoInteractionStates(ctx context.Context, userID uuid.UUID, videoIDs []uuid.UUID) (map[uuid.UUID]*models.VideoInteractionState, error) {
-	if len(videoIDs) == 0 {
-		return make(map[uuid.UUID]*models.VideoInteractionState), nil
+// BatchGetContentInteractionStates returns interaction states for multiple videos (single read from user_content_interaction_flags).
+func (s *InteractionService) BatchGetContentInteractionStates(ctx context.Context, userID uuid.UUID, contentIDs []uuid.UUID) (map[uuid.UUID]*models.ContentInteractionState, error) {
+	if len(contentIDs) == 0 {
+		return make(map[uuid.UUID]*models.ContentInteractionState), nil
 	}
 	if s.flagsRepo != nil {
-		return s.flagsRepo.GetBatch(ctx, userID, videoIDs)
+		return s.flagsRepo.GetBatch(ctx, userID, contentIDs)
 	}
 	// Fallback: no flags table (e.g. before migration)
-	result := make(map[uuid.UUID]*models.VideoInteractionState)
-	for _, videoID := range videoIDs {
-		result[videoID] = &models.VideoInteractionState{}
+	result := make(map[uuid.UUID]*models.ContentInteractionState)
+	for _, contentID := range contentIDs {
+		result[contentID] = &models.ContentInteractionState{}
 	}
 	return result, nil
 }
 
-// GetVideoEngagementStats returns engagement statistics for a video
-func (s *InteractionService) GetVideoEngagementStats(ctx context.Context, videoID uuid.UUID) (*models.VideoEngagementStats, error) {
+// GetContentEngagementStats returns engagement statistics for a video
+func (s *InteractionService) GetContentEngagementStats(ctx context.Context, contentID uuid.UUID) (*models.ContentEngagementStats, error) {
 	// Try to get from stats table first
-	stats, err := s.statsRepo.GetVideoEngagementStats(ctx, videoID)
+	stats, err := s.statsRepo.GetContentEngagementStats(ctx, contentID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get video stats: %w", err)
 	}
@@ -444,14 +444,14 @@ func (s *InteractionService) GetVideoEngagementStats(ctx context.Context, videoI
 	}
 
 	// Calculate stats on the fly if not cached
-	viewStats, _ := s.viewRepo.GetVideoViewStats(ctx, videoID)
-	likeCount, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
-	commentCount, _ := s.commentRepo.GetVideoCommentCount(ctx, videoID)
-	shareCount, _ := s.shareRepo.GetVideoShareCount(ctx, videoID)
-	bookmarkCount, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+	viewStats, _ := s.viewRepo.GetContentViewStats(ctx, contentID)
+	likeCount, _ := s.likeRepo.GetContentLikeCount(ctx, contentID)
+	commentCount, _ := s.commentRepo.GetContentCommentCount(ctx, contentID)
+	shareCount, _ := s.shareRepo.GetContentShareCount(ctx, contentID)
+	bookmarkCount, _ := s.bookmarkRepo.GetContentBookmarkCount(ctx, contentID)
 
-	stats = &models.VideoEngagementStats{
-		VideoID:       videoID,
+	stats = &models.ContentEngagementStats{
+		ContentID:     contentID,
 		LikeCount:     likeCount,
 		CommentCount:  commentCount,
 		ShareCount:    shareCount,
@@ -475,10 +475,10 @@ func (s *InteractionService) GetVideoEngagementStats(ctx context.Context, videoI
 	return stats, nil
 }
 
-// BatchGetVideoEngagementStats returns engagement stats for multiple videos (for discovery).
+// BatchGetContentEngagementStats returns engagement stats for multiple videos (for discovery).
 // Videos not in the stats table are omitted from the map; caller may treat missing as zero counts.
-func (s *InteractionService) BatchGetVideoEngagementStats(ctx context.Context, videoIDs []uuid.UUID) (map[uuid.UUID]*models.VideoEngagementStats, error) {
-	return s.statsRepo.GetVideoEngagementStatsBatch(ctx, videoIDs)
+func (s *InteractionService) BatchGetContentEngagementStats(ctx context.Context, contentIDs []uuid.UUID) (map[uuid.UUID]*models.ContentEngagementStats, error) {
+	return s.statsRepo.GetContentEngagementStatsBatch(ctx, contentIDs)
 }
 
 // GetUserEngagementProfile returns the engagement profile for a user

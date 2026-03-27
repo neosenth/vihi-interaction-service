@@ -30,6 +30,10 @@ type userSummaryResolver interface {
 	BatchGetUserSummaries(ctx context.Context, userIDs []uuid.UUID) (map[uuid.UUID]*models.UserSummary, error)
 }
 
+type blockStatusResolver interface {
+	GetBlockedUserIDs(ctx context.Context, requesterID uuid.UUID, targetIDs []uuid.UUID) (map[uuid.UUID]bool, error)
+}
+
 // Config holds service configuration
 type Config struct {
 	MaxCommentLength  int
@@ -59,7 +63,8 @@ type InteractionService struct {
 	redis           *redis.Client
 	natsPublisher   *natspkg.Publisher
 	mentionResolver MentionResolver
-	videoClient     *client.VideoClient
+	contentClient   *client.ContentClient
+	blockResolver   blockStatusResolver
 
 	likeRepo     *repository.LikeRepository
 	commentRepo  *repository.CommentRepository
@@ -107,19 +112,23 @@ func (s *InteractionService) SetMentionResolver(resolver MentionResolver) {
 	s.mentionResolver = resolver
 }
 
-// SetVideoClient registers InternalVideoService for enriching NATS events with video thumbnails.
-func (s *InteractionService) SetVideoClient(c *client.VideoClient) {
-	s.videoClient = c
+func (s *InteractionService) SetBlockResolver(resolver blockStatusResolver) {
+	s.blockResolver = resolver
 }
 
-// videoThumbnailURLForEvent resolves a public CDN thumbnail URL for notification payloads (best-effort).
-func (s *InteractionService) videoThumbnailURLForEvent(ctx context.Context, videoID uuid.UUID) string {
-	if s.videoClient == nil {
+// SetContentClient registers InternalContentService for enriching NATS events with canonical thumbnails.
+func (s *InteractionService) SetContentClient(c *client.ContentClient) {
+	s.contentClient = c
+}
+
+// contentThumbnailURLForEvent resolves a canonical hero thumbnail URL for notification payloads (best-effort).
+func (s *InteractionService) contentThumbnailURLForEvent(ctx context.Context, contentID uuid.UUID) string {
+	if s.contentClient == nil {
 		return ""
 	}
-	u, err := s.videoClient.ThumbnailURL(ctx, videoID.String())
+	u, err := s.contentClient.ThumbnailURL(ctx, contentID.String())
 	if err != nil {
-		slog.Debug("thumbnail lookup for interaction event", "video_id", videoID, "error", err)
+		slog.Debug("content thumbnail lookup for interaction event", "content_id", contentID, "error", err)
 		return ""
 	}
 	return u
@@ -141,12 +150,58 @@ func (s *InteractionService) resolveActorMetadata(ctx context.Context, userID uu
 	return strings.TrimSpace(summary.DisplayName), strings.TrimSpace(summary.Username), strings.TrimSpace(summary.AvatarURL)
 }
 
+func (s *InteractionService) resolveContentCreatorID(ctx context.Context, contentID uuid.UUID) (uuid.UUID, error) {
+	if contentID == uuid.Nil || s.contentClient == nil {
+		return uuid.Nil, nil
+	}
+	items, err := s.contentClient.BatchGetContentsByIDs(ctx, []string{contentID.String()})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("load content creator: %w", err)
+	}
+	item := items[contentID.String()]
+	if item == nil || strings.TrimSpace(item.GetCreatorId()) == "" {
+		return uuid.Nil, errutil.ErrVideoNotFound
+	}
+	creatorID, err := uuid.Parse(strings.TrimSpace(item.GetCreatorId()))
+	if err != nil {
+		return uuid.Nil, errutil.ErrVideoNotFound
+	}
+	return creatorID, nil
+}
+
+func (s *InteractionService) ensureUsersNotBlocked(ctx context.Context, requesterID uuid.UUID, targetIDs ...uuid.UUID) error {
+	if requesterID == uuid.Nil || s.blockResolver == nil || len(targetIDs) == 0 {
+		return nil
+	}
+	blockedMap, err := s.blockResolver.GetBlockedUserIDs(ctx, requesterID, targetIDs)
+	if err != nil {
+		return fmt.Errorf("resolve block status: %w", err)
+	}
+	for _, targetID := range targetIDs {
+		if targetID == uuid.Nil || targetID == requesterID {
+			continue
+		}
+		if blockedMap[targetID] {
+			return fmt.Errorf("%w: blocked user relationship", errutil.ErrForbidden)
+		}
+	}
+	return nil
+}
+
+func (s *InteractionService) ensureContentInteractionAllowed(ctx context.Context, requesterID, contentID uuid.UUID) error {
+	creatorID, err := s.resolveContentCreatorID(ctx, contentID)
+	if err != nil {
+		return err
+	}
+	return s.ensureUsersNotBlocked(ctx, requesterID, creatorID)
+}
+
 // ==================== LIKE OPERATIONS ====================
 
 // LikeVideo likes a video (toggle behavior)
-func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid.UUID) (bool, int64, error) {
+func (s *InteractionService) LikeVideo(ctx context.Context, userID, contentID uuid.UUID) (bool, int64, error) {
 	// Check if already liked
-	isLiked, err := s.likeRepo.IsVideoLiked(ctx, userID, videoID)
+	isLiked, err := s.likeRepo.IsContentLiked(ctx, userID, contentID)
 	if err != nil {
 		return false, 0, fmt.Errorf("failed to check like status: %w", err)
 	}
@@ -154,39 +209,42 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 	var newIsLiked bool
 	if isLiked {
 		// Unlike
-		if err := s.likeRepo.DeleteVideoLike(ctx, userID, videoID); err != nil {
+		if err := s.likeRepo.DeleteContentLike(ctx, userID, contentID); err != nil {
 			return false, 0, fmt.Errorf("failed to unlike video: %w", err)
 		}
 		newIsLiked = false
 	} else {
+		if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+			return false, 0, err
+		}
 		// Rate limit: new likes only
 		if err := s.checkLikeRateLimit(ctx, userID); err != nil {
 			return false, 0, err
 		}
 		// Like
-		if _, err := s.likeRepo.CreateVideoLike(ctx, userID, videoID); err != nil {
+		if _, err := s.likeRepo.CreateContentLike(ctx, userID, contentID); err != nil {
 			return false, 0, fmt.Errorf("failed to like video: %w", err)
 		}
 		newIsLiked = true
 	}
 
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetLiked(ctx, userID, videoID, newIsLiked)
+		_ = s.flagsRepo.SetLiked(ctx, userID, contentID, newIsLiked)
 	}
 
 	// Get updated count
-	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
+	count, _ := s.likeRepo.GetContentLikeCount(ctx, contentID)
 
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
+		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
 		go func() {
 			event := natspkg.LikeEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeLikeCreated,
 					UserID:    userID.String(),
-					VideoID:   videoID.String(),
+					ContentID: contentID.String(),
 				},
 				IsLiked:      newIsLiked,
 				LikeCount:    count,
@@ -208,26 +266,26 @@ func (s *InteractionService) LikeVideo(ctx context.Context, userID, videoID uuid
 }
 
 // UnlikeVideo explicitly unlikes a video
-func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uuid.UUID) (int64, error) {
-	if err := s.likeRepo.DeleteVideoLike(ctx, userID, videoID); err != nil {
+func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, contentID uuid.UUID) (int64, error) {
+	if err := s.likeRepo.DeleteContentLike(ctx, userID, contentID); err != nil {
 		return 0, fmt.Errorf("failed to unlike video: %w", err)
 	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetLiked(ctx, userID, videoID, false)
+		_ = s.flagsRepo.SetLiked(ctx, userID, contentID, false)
 	}
 
-	count, _ := s.likeRepo.GetVideoLikeCount(ctx, videoID)
+	count, _ := s.likeRepo.GetContentLikeCount(ctx, contentID)
 
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
+		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
 		go func() {
 			event := natspkg.LikeEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeLikeDeleted,
 					UserID:    userID.String(),
-					VideoID:   videoID.String(),
+					ContentID: contentID.String(),
 				},
 				IsLiked:      false,
 				LikeCount:    count,
@@ -245,27 +303,30 @@ func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, videoID uu
 	return count, nil
 }
 
-// IsVideoLiked checks if a user has liked a video
-func (s *InteractionService) IsVideoLiked(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
-	return s.likeRepo.IsVideoLiked(ctx, userID, videoID)
+// IsContentLiked checks if a user has liked a video
+func (s *InteractionService) IsContentLiked(ctx context.Context, userID, contentID uuid.UUID) (bool, error) {
+	return s.likeRepo.IsContentLiked(ctx, userID, contentID)
 }
 
-// GetVideoLikers returns users who liked a video
-func (s *InteractionService) GetVideoLikers(ctx context.Context, videoID uuid.UUID, limit, offset int) ([]uuid.UUID, int64, error) {
+// GetContentLikers returns users who liked a video
+func (s *InteractionService) GetContentLikers(ctx context.Context, contentID uuid.UUID, limit, offset int) ([]uuid.UUID, int64, error) {
 	limit, offset = s.normalizePagination(limit, offset)
-	return s.likeRepo.GetVideoLikers(ctx, videoID, limit, offset)
+	return s.likeRepo.GetContentLikers(ctx, contentID, limit, offset)
 }
 
 // GetUserLikes returns videos liked by a user
-func (s *InteractionService) GetUserLikes(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.LikedVideo, int64, error) {
+func (s *InteractionService) GetUserLikes(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.LikedContent, int64, error) {
 	limit, offset = s.normalizePagination(limit, offset)
-	return s.likeRepo.GetUserLikedVideos(ctx, userID, limit, offset)
+	return s.likeRepo.GetUserLikedContents(ctx, userID, limit, offset)
 }
 
 // ==================== COMMENT OPERATIONS ====================
 
 // CreateComment creates a new comment
-func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID uuid.UUID, content string, parentID *uuid.UUID) (*models.Comment, error) {
+func (s *InteractionService) CreateComment(ctx context.Context, userID, contentID uuid.UUID, content string, parentID *uuid.UUID) (*models.Comment, error) {
+	if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+		return nil, err
+	}
 	if err := s.checkCommentRateLimit(ctx, userID); err != nil {
 		return nil, err
 	}
@@ -287,37 +348,40 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, videoID 
 		if parent == nil {
 			return nil, errutil.ErrCommentNotFound
 		}
+		if err := s.ensureUsersNotBlocked(ctx, userID, parent.UserID); err != nil {
+			return nil, err
+		}
 		parentUserID = parent.UserID.String()
 	}
 
 	comment := &models.Comment{
-		VideoID:  videoID,
-		UserID:   userID,
-		ParentID: parentID,
-		Content:  content,
+		ContentID: contentID,
+		UserID:    userID,
+		ParentID:  parentID,
+		Content:   content,
 	}
 
 	if err := s.commentRepo.Create(ctx, comment); err != nil {
 		return nil, fmt.Errorf("failed to create comment: %w", err)
 	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetCommented(ctx, userID, videoID, true)
+		_ = s.flagsRepo.SetCommented(ctx, userID, contentID, true)
 	}
 
 	// Get comment count for event
-	count, _ := s.commentRepo.GetVideoCommentCount(ctx, videoID)
+	count, _ := s.commentRepo.GetContentCommentCount(ctx, contentID)
 
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
+		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
 		go func() {
 			event := natspkg.CommentEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeCommentCreated,
 					UserID:    userID.String(),
-					VideoID:   videoID.String(),
+					ContentID: contentID.String(),
 				},
 				CommentID:        comment.ID.String(),
 				Content:          content,
@@ -458,7 +522,7 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeCommentUpdated,
 					UserID:    userID.String(),
-					VideoID:   comment.VideoID.String(),
+					ContentID: comment.ContentID.String(),
 				},
 				CommentID:   commentID.String(),
 				DisplayName: displayName,
@@ -494,16 +558,16 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 		return 0, 0, errutil.ErrCommentDeleted
 	}
 
-	afterCount, countDelta, err := s.commentRepo.DeleteAndReconcileCounts(ctx, commentID, comment.VideoID)
+	afterCount, countDelta, err := s.commentRepo.DeleteAndReconcileCounts(ctx, commentID, comment.ContentID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to delete/reconcile comment counts: %w", err)
 	}
 
 	// If user has no other non-deleted comments on this video, clear is_commented flag
 	if s.flagsRepo != nil {
-		hasOther, _ := s.commentRepo.HasUserCommented(ctx, userID, comment.VideoID)
+		hasOther, _ := s.commentRepo.HasUserCommented(ctx, userID, comment.ContentID)
 		if !hasOther {
-			_ = s.flagsRepo.SetCommented(ctx, userID, comment.VideoID, false)
+			_ = s.flagsRepo.SetCommented(ctx, userID, comment.ContentID, false)
 		}
 	}
 
@@ -515,7 +579,7 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeCommentDeleted,
 					UserID:    userID.String(),
-					VideoID:   comment.VideoID.String(),
+					ContentID: comment.ContentID.String(),
 				},
 				CommentID:    commentID.String(),
 				CommentCount: afterCount,
@@ -533,11 +597,11 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 	return afterCount, countDelta, nil
 }
 
-// GetVideoComments returns comments for a video
-func (s *InteractionService) GetVideoComments(ctx context.Context, videoID uuid.UUID, sortBy string, limit, offset int) ([]*models.Comment, int64, error) {
+// GetContentComments returns comments for a content item.
+func (s *InteractionService) GetContentComments(ctx context.Context, contentID uuid.UUID, sortBy string, limit, offset int) ([]*models.Comment, int64, error) {
 	limit, offset = s.normalizePagination(limit, offset)
 	sort := models.ValidateCommentSortBy(sortBy)
-	return s.commentRepo.GetVideoComments(ctx, videoID, sort, limit, offset)
+	return s.commentRepo.GetContentComments(ctx, contentID, sort, limit, offset)
 }
 
 // GetCommentReplies returns replies to a comment
@@ -546,9 +610,9 @@ func (s *InteractionService) GetCommentReplies(ctx context.Context, commentID uu
 	return s.commentRepo.GetCommentReplies(ctx, commentID, limit, offset)
 }
 
-// GetVideoCommentCount returns visible comment count (top-level + replies).
-func (s *InteractionService) GetVideoCommentCount(ctx context.Context, videoID uuid.UUID) (int64, error) {
-	return s.commentRepo.GetVideoCommentCount(ctx, videoID)
+// GetContentCommentCount returns visible comment count (top-level + replies).
+func (s *InteractionService) GetContentCommentCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	return s.commentRepo.GetContentCommentCount(ctx, contentID)
 }
 
 // LikeComment likes a comment (toggle behavior)
@@ -565,6 +629,19 @@ func (s *InteractionService) LikeComment(ctx context.Context, userID, commentID 
 			return false, 0, fmt.Errorf("failed to unlike comment: %w", err)
 		}
 	} else {
+		comment, err := s.commentRepo.GetByID(ctx, commentID)
+		if err != nil {
+			return false, 0, fmt.Errorf("failed to load comment: %w", err)
+		}
+		if comment == nil {
+			return false, 0, errutil.ErrCommentNotFound
+		}
+		if err := s.ensureContentInteractionAllowed(ctx, userID, comment.ContentID); err != nil {
+			return false, 0, err
+		}
+		if err := s.ensureUsersNotBlocked(ctx, userID, comment.UserID); err != nil {
+			return false, 0, err
+		}
 		// Like
 		if _, err := s.likeRepo.CreateCommentLike(ctx, userID, commentID); err != nil {
 			return false, 0, fmt.Errorf("failed to like comment: %w", err)
@@ -590,15 +667,23 @@ func (s *InteractionService) UnlikeComment(ctx context.Context, userID, commentI
 // ==================== SHARE OPERATIONS ====================
 
 // ShareVideo records a share
-func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uuid.UUID, platform string, recipientUserID *uuid.UUID) (int64, error) {
+func (s *InteractionService) ShareVideo(ctx context.Context, userID, contentID uuid.UUID, platform string, recipientUserID *uuid.UUID) (int64, error) {
 	// Validate platform
 	if err := ValidateSharePlatform(platform); err != nil {
 		return 0, err
 	}
+	if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+		return 0, err
+	}
+	if recipientUserID != nil {
+		if err := s.ensureUsersNotBlocked(ctx, userID, *recipientUserID); err != nil {
+			return 0, err
+		}
+	}
 
-	share := &models.VideoShare{
+	share := &models.ContentShare{
 		UserID:          userID,
-		VideoID:         videoID,
+		ContentID:       contentID,
 		Platform:        platform,
 		RecipientUserID: recipientUserID,
 	}
@@ -607,18 +692,18 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 		return 0, fmt.Errorf("failed to create share: %w", err)
 	}
 
-	count, _ := s.shareRepo.GetVideoShareCount(ctx, videoID)
+	count, _ := s.shareRepo.GetContentShareCount(ctx, contentID)
 
 	// Publish event (if NATS is configured)
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
+		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
 		go func() {
 			event := natspkg.ShareEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeShareCreated,
 					UserID:    userID.String(),
-					VideoID:   videoID.String(),
+					ContentID: contentID.String(),
 				},
 				Platform:     platform,
 				ShareCount:   count,
@@ -639,17 +724,17 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, videoID uui
 	return count, nil
 }
 
-// GetVideoShares returns share statistics for a video
-func (s *InteractionService) GetVideoShares(ctx context.Context, videoID uuid.UUID) (*models.ShareStats, error) {
-	return s.shareRepo.GetVideoShareStats(ctx, videoID)
+// GetContentShares returns share statistics for a video
+func (s *InteractionService) GetContentShares(ctx context.Context, contentID uuid.UUID) (*models.ShareStats, error) {
+	return s.shareRepo.GetContentShareStats(ctx, contentID)
 }
 
 // ==================== BOOKMARK OPERATIONS ====================
 
 // BookmarkVideo bookmarks a video (toggle behavior)
-func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID uuid.UUID, collectionID *uuid.UUID) (bool, int64, error) {
+func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, contentID uuid.UUID, collectionID *uuid.UUID) (bool, int64, error) {
 	// Check if already bookmarked
-	isBookmarked, err := s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
+	isBookmarked, err := s.bookmarkRepo.IsBookmarked(ctx, userID, contentID)
 	if err != nil {
 		return false, 0, fmt.Errorf("failed to check bookmark status: %w", err)
 	}
@@ -657,15 +742,18 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 	var newIsBookmarked bool
 	if isBookmarked {
 		// Remove bookmark
-		if err := s.bookmarkRepo.Delete(ctx, userID, videoID); err != nil {
+		if err := s.bookmarkRepo.Delete(ctx, userID, contentID); err != nil {
 			return false, 0, fmt.Errorf("failed to remove bookmark: %w", err)
 		}
 		newIsBookmarked = false
 	} else {
+		if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+			return false, 0, err
+		}
 		// Add bookmark
 		bookmark := &models.Bookmark{
 			UserID:       userID,
-			VideoID:      videoID,
+			ContentID:    contentID,
 			CollectionID: collectionID,
 		}
 		if err := s.bookmarkRepo.Create(ctx, bookmark); err != nil {
@@ -675,20 +763,20 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 	}
 
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetBookmarked(ctx, userID, videoID, newIsBookmarked)
+		_ = s.flagsRepo.SetBookmarked(ctx, userID, contentID, newIsBookmarked)
 	}
-	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+	count, _ := s.bookmarkRepo.GetContentBookmarkCount(ctx, contentID)
 
 	// Publish bookmark events so downstream projections can stay in sync.
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
+		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
 		go func() {
 			event := natspkg.BookmarkEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeBookmarkCreated,
 					UserID:    userID.String(),
-					VideoID:   videoID.String(),
+					ContentID: contentID.String(),
 				},
 				IsBookmarked:  newIsBookmarked,
 				BookmarkCount: count,
@@ -710,25 +798,25 @@ func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, videoID 
 }
 
 // RemoveBookmark removes a bookmark
-func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID uuid.UUID) (int64, error) {
-	if err := s.bookmarkRepo.Delete(ctx, userID, videoID); err != nil {
+func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, contentID uuid.UUID) (int64, error) {
+	if err := s.bookmarkRepo.Delete(ctx, userID, contentID); err != nil {
 		return 0, fmt.Errorf("failed to remove bookmark: %w", err)
 	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetBookmarked(ctx, userID, videoID, false)
+		_ = s.flagsRepo.SetBookmarked(ctx, userID, contentID, false)
 	}
-	count, _ := s.bookmarkRepo.GetVideoBookmarkCount(ctx, videoID)
+	count, _ := s.bookmarkRepo.GetContentBookmarkCount(ctx, contentID)
 
 	// Keep projection consumers consistent for explicit remove calls.
 	if s.natsPublisher != nil {
 		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.videoThumbnailURLForEvent(ctx, videoID)
+		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
 		go func() {
 			event := natspkg.BookmarkEvent{
 				BaseEvent: natspkg.BaseEvent{
 					EventType: natspkg.EventTypeBookmarkDeleted,
 					UserID:    userID.String(),
-					VideoID:   videoID.String(),
+					ContentID: contentID.String(),
 				},
 				IsBookmarked:  false,
 				BookmarkCount: count,
@@ -746,13 +834,13 @@ func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, videoID
 	return count, nil
 }
 
-// IsVideoBookmarked checks if a video is bookmarked
-func (s *InteractionService) IsVideoBookmarked(ctx context.Context, userID, videoID uuid.UUID) (bool, error) {
-	return s.bookmarkRepo.IsBookmarked(ctx, userID, videoID)
+// IsContentBookmarked checks if a content item is bookmarked.
+func (s *InteractionService) IsContentBookmarked(ctx context.Context, userID, contentID uuid.UUID) (bool, error) {
+	return s.bookmarkRepo.IsBookmarked(ctx, userID, contentID)
 }
 
-// GetUserBookmarks returns user's bookmarked videos
-func (s *InteractionService) GetUserBookmarks(ctx context.Context, userID uuid.UUID, collectionID *uuid.UUID, limit, offset int) ([]models.BookmarkedVideo, int64, error) {
+// GetUserBookmarks returns a user's bookmarked content items.
+func (s *InteractionService) GetUserBookmarks(ctx context.Context, userID uuid.UUID, collectionID *uuid.UUID, limit, offset int) ([]models.BookmarkedContent, int64, error) {
 	limit, offset = s.normalizePagination(limit, offset)
 	return s.bookmarkRepo.GetUserBookmarks(ctx, userID, collectionID, limit, offset)
 }
@@ -760,7 +848,7 @@ func (s *InteractionService) GetUserBookmarks(ctx context.Context, userID uuid.U
 // ==================== REPORT OPERATIONS ====================
 
 // ReportVideo reports a video
-func (s *InteractionService) ReportVideo(ctx context.Context, userID, videoID uuid.UUID, reason string, details string) (string, error) {
+func (s *InteractionService) ReportVideo(ctx context.Context, userID, contentID uuid.UUID, reason string, details string) (string, error) {
 	if err := ValidateContentReportReason(reason); err != nil {
 		return "", err
 	}
@@ -768,7 +856,7 @@ func (s *InteractionService) ReportVideo(ctx context.Context, userID, videoID uu
 	details = ValidateReportDetails(details)
 
 	// Check if already reported
-	alreadyReported, _ := s.reportRepo.HasUserReported(ctx, userID, string(models.ContentTypeVideo), videoID)
+	alreadyReported, _ := s.reportRepo.HasUserReported(ctx, userID, string(models.ContentTypeVideo), contentID)
 	if alreadyReported {
 		return "", errutil.ErrAlreadyReported
 	}
@@ -781,7 +869,7 @@ func (s *InteractionService) ReportVideo(ctx context.Context, userID, videoID uu
 	report := &models.Report{
 		ReporterUserID: userID,
 		ContentType:    string(models.ContentTypeVideo),
-		ContentID:      videoID,
+		ContentID:      contentID,
 		Reason:         reason,
 		Details:        detailsPtr,
 	}

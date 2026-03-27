@@ -21,12 +21,12 @@ import (
 // ViewTrackingTestSuite is the test suite for view tracking APIs
 type ViewTrackingTestSuite struct {
 	suite.Suite
-	db          *sqlx.DB
-	redisClient *redis.Client
-	service     *service.InteractionService
-	viewRepo    *repository.ViewRepository
-	testUserID  uuid.UUID
-	testVideoID uuid.UUID
+	db            *sqlx.DB
+	redisClient   *redis.Client
+	service       *service.InteractionService
+	viewRepo      *repository.ViewRepository
+	testUserID    uuid.UUID
+	testContentID uuid.UUID
 }
 
 // SetupSuite runs once before all tests
@@ -75,14 +75,14 @@ func (suite *ViewTrackingTestSuite) SetupSuite() {
 
 	// Generate test IDs
 	suite.testUserID = uuid.New()
-	suite.testVideoID = uuid.New()
+	suite.testContentID = uuid.New()
 }
 
 // SetupTest runs before each test
 func (suite *ViewTrackingTestSuite) SetupTest() {
-	// Clean up video_views table
-	_, err := suite.db.Exec("DELETE FROM video_views")
-	require.NoError(suite.T(), err, "Failed to clean video_views table")
+	// Clean up content_views table
+	_, err := suite.db.Exec("DELETE FROM content_views")
+	require.NoError(suite.T(), err, "Failed to clean content_views table")
 
 	// Clean up Redis
 	ctx := context.Background()
@@ -106,7 +106,7 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_Success() {
 	sessionID := uuid.NewString()
 
 	input := service.TrackVideoViewInput{
-		VideoID:    suite.testVideoID,
+		ContentID:  suite.testContentID,
 		UserID:     &suite.testUserID,
 		SessionID:  sessionID,
 		Source:     "fyp",
@@ -126,10 +126,10 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_Success() {
 	// Verify database state
 	var dbView models.VideoView
 	err = suite.db.Get(&dbView,
-		"SELECT id, video_id, user_id, session_id, view_source, device_type, app_version FROM video_views WHERE id = $1",
+		"SELECT id, content_id, user_id, session_id, view_source, device_type, app_version FROM content_views WHERE id = $1",
 		output.ViewID)
 	require.NoError(suite.T(), err)
-	assert.Equal(suite.T(), suite.testVideoID, dbView.VideoID)
+	assert.Equal(suite.T(), suite.testContentID, dbView.ContentID)
 	assert.Equal(suite.T(), suite.testUserID, *dbView.UserID)
 	assert.Equal(suite.T(), sessionID, dbView.SessionID)
 	assert.Equal(suite.T(), "fyp", *dbView.ViewSource)
@@ -139,15 +139,15 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_Success() {
 
 func (suite *ViewTrackingTestSuite) TestTrackVideoView_WithReferrer() {
 	ctx := context.Background()
-	referrerVideoID := uuid.New()
+	referrerContentID := uuid.New()
 	sessionID := uuid.NewString()
 
 	input := service.TrackVideoViewInput{
-		VideoID:         suite.testVideoID,
-		UserID:          &suite.testUserID,
-		SessionID:       sessionID,
-		Source:          "share",
-		ReferrerVideoID: &referrerVideoID,
+		ContentID:         suite.testContentID,
+		UserID:            &suite.testUserID,
+		SessionID:         sessionID,
+		Source:            "share",
+		ReferrerContentID: &referrerContentID,
 	}
 
 	// Act
@@ -160,11 +160,11 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_WithReferrer() {
 	// Verify referrer video ID stored
 	var dbView models.VideoView
 	err = suite.db.Get(&dbView,
-		"SELECT referrer_video_id FROM video_views WHERE id = $1",
+		"SELECT referrer_content_id FROM content_views WHERE id = $1",
 		output.ViewID)
 	require.NoError(suite.T(), err)
-	assert.NotNil(suite.T(), dbView.ReferrerVideoID)
-	assert.Equal(suite.T(), referrerVideoID, *dbView.ReferrerVideoID)
+	assert.NotNil(suite.T(), dbView.ReferrerContentID)
+	assert.Equal(suite.T(), referrerContentID, *dbView.ReferrerContentID)
 }
 
 func (suite *ViewTrackingTestSuite) TestTrackVideoView_Deduplication() {
@@ -172,7 +172,7 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_Deduplication() {
 	sessionID := uuid.NewString()
 
 	input := service.TrackVideoViewInput{
-		VideoID:   suite.testVideoID,
+		ContentID: suite.testContentID,
 		UserID:    &suite.testUserID,
 		SessionID: sessionID,
 		Source:    "fyp",
@@ -192,8 +192,8 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_Deduplication() {
 	// Verify only one record in database
 	var count int
 	err = suite.db.Get(&count,
-		"SELECT COUNT(*) FROM video_views WHERE user_id = $1 AND video_id = $2",
-		suite.testUserID, suite.testVideoID)
+		"SELECT COUNT(*) FROM content_views WHERE user_id = $1 AND content_id = $2",
+		suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), 1, count, "Should only have one view record")
 }
@@ -202,7 +202,7 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_InvalidSessionID() {
 	ctx := context.Background()
 
 	input := service.TrackVideoViewInput{
-		VideoID:   suite.testVideoID,
+		ContentID: suite.testContentID,
 		UserID:    &suite.testUserID,
 		SessionID: "", // Invalid empty session ID
 		Source:    "fyp",
@@ -222,7 +222,7 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_AnonymousUser() {
 	sessionID := uuid.NewString()
 
 	input := service.TrackVideoViewInput{
-		VideoID:   suite.testVideoID,
+		ContentID: suite.testContentID,
 		UserID:    nil, // Anonymous view
 		SessionID: sessionID,
 		Source:    "share",
@@ -238,7 +238,7 @@ func (suite *ViewTrackingTestSuite) TestTrackVideoView_AnonymousUser() {
 	// Verify database state
 	var dbView models.VideoView
 	err = suite.db.Get(&dbView,
-		"SELECT user_id FROM video_views WHERE id = $1",
+		"SELECT user_id FROM content_views WHERE id = $1",
 		output.ViewID)
 	require.NoError(suite.T(), err)
 	assert.Nil(suite.T(), dbView.UserID, "User ID should be nil for anonymous view")
@@ -251,7 +251,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_Success() {
 
 	// Create a view first
 	view := &models.VideoView{
-		VideoID:   suite.testVideoID,
+		ContentID: suite.testContentID,
 		UserID:    &suite.testUserID,
 		SessionID: uuid.NewString(),
 	}
@@ -262,7 +262,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_Success() {
 	input := service.UpdateViewProgressInput{
 		ViewID:          view.ID,
 		WatchTimeMs:     5000,
-		VideoDurationMs: 10000,
+		MediaDurationMs: 10000,
 		WatchPercentage: 0.5,
 		IsSoundOn:       true,
 		IsFullscreen:    false,
@@ -275,7 +275,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_Success() {
 	// Verify database state
 	var dbView models.VideoView
 	err = suite.db.Get(&dbView,
-		"SELECT watch_time_ms, watch_percentage, is_sound_on, is_fullscreen FROM video_views WHERE id = $1",
+		"SELECT watch_time_ms, watch_percentage, is_sound_on, is_fullscreen FROM content_views WHERE id = $1",
 		view.ID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int32(5000), dbView.WatchTimeMs)
@@ -289,7 +289,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_AutoCalculatePercenta
 
 	// Create a view first
 	view := &models.VideoView{
-		VideoID:   suite.testVideoID,
+		ContentID: suite.testContentID,
 		UserID:    &suite.testUserID,
 		SessionID: uuid.NewString(),
 	}
@@ -300,7 +300,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_AutoCalculatePercenta
 	input := service.UpdateViewProgressInput{
 		ViewID:          view.ID,
 		WatchTimeMs:     7500,
-		VideoDurationMs: 10000,
+		MediaDurationMs: 10000,
 		WatchPercentage: 0, // Not provided, should be calculated
 		IsSoundOn:       true,
 		IsFullscreen:    true,
@@ -313,7 +313,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_AutoCalculatePercenta
 	// Verify percentage was calculated (7500/10000 = 0.75)
 	var watchPercentage float32
 	err = suite.db.Get(&watchPercentage,
-		"SELECT watch_percentage FROM video_views WHERE id = $1",
+		"SELECT watch_percentage FROM content_views WHERE id = $1",
 		view.ID)
 	require.NoError(suite.T(), err)
 	assert.InDelta(suite.T(), 0.75, watchPercentage, 0.01)
@@ -324,7 +324,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_ProgressIncreaseOnly(
 
 	// Create a view with initial progress
 	view := &models.VideoView{
-		VideoID:         suite.testVideoID,
+		ContentID:       suite.testContentID,
 		UserID:          &suite.testUserID,
 		SessionID:       uuid.NewString(),
 		WatchTimeMs:     8000,
@@ -347,7 +347,7 @@ func (suite *ViewTrackingTestSuite) TestUpdateViewProgress_ProgressIncreaseOnly(
 	// Verify values didn't decrease (GREATEST behavior)
 	var dbView models.VideoView
 	err = suite.db.Get(&dbView,
-		"SELECT watch_time_ms, watch_percentage FROM video_views WHERE id = $1",
+		"SELECT watch_time_ms, watch_percentage FROM content_views WHERE id = $1",
 		view.ID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int32(8000), dbView.WatchTimeMs, "Watch time should not decrease")
@@ -361,7 +361,7 @@ func (suite *ViewTrackingTestSuite) TestCompleteViewSession_Success() {
 
 	// Create a view first
 	view := &models.VideoView{
-		VideoID:   suite.testVideoID,
+		ContentID: suite.testContentID,
 		UserID:    &suite.testUserID,
 		SessionID: uuid.NewString(),
 	}
@@ -385,7 +385,7 @@ func (suite *ViewTrackingTestSuite) TestCompleteViewSession_Success() {
 	// Verify database state
 	var dbView models.VideoView
 	err = suite.db.Get(&dbView,
-		"SELECT watch_time_ms, watch_percentage, replay_count, loop_count, exit_reason, completed_at FROM video_views WHERE id = $1",
+		"SELECT watch_time_ms, watch_percentage, replay_count, loop_count, exit_reason, completed_at FROM content_views WHERE id = $1",
 		view.ID)
 	require.NoError(suite.T(), err)
 	assert.Equal(suite.T(), int32(9500), dbView.WatchTimeMs)
@@ -416,7 +416,7 @@ func (suite *ViewTrackingTestSuite) TestCompleteViewSession_ExitReasons() {
 		suite.T().Run(tc.name, func(t *testing.T) {
 			// Create a view
 			view := &models.VideoView{
-				VideoID:   uuid.New(),
+				ContentID: uuid.New(),
 				UserID:    &suite.testUserID,
 				SessionID: uuid.NewString(),
 			}
@@ -436,7 +436,7 @@ func (suite *ViewTrackingTestSuite) TestCompleteViewSession_ExitReasons() {
 			// Verify exit reason stored
 			var exitReason string
 			err = suite.db.Get(&exitReason,
-				"SELECT exit_reason FROM video_views WHERE id = $1",
+				"SELECT exit_reason FROM content_views WHERE id = $1",
 				view.ID)
 			require.NoError(t, err)
 			assert.Equal(t, tc.exitReason, exitReason)
@@ -470,7 +470,7 @@ func (suite *ViewTrackingTestSuite) TestGetVideoViewCount() {
 	for i := 0; i < 5; i++ {
 		userID := uuid.New()
 		view := &models.VideoView{
-			VideoID:   suite.testVideoID,
+			ContentID: suite.testContentID,
 			UserID:    &userID,
 			SessionID: uuid.NewString(),
 		}
@@ -479,7 +479,7 @@ func (suite *ViewTrackingTestSuite) TestGetVideoViewCount() {
 	}
 
 	// Act
-	count, err := suite.viewRepo.GetVideoViewCount(ctx, suite.testVideoID)
+	count, err := suite.viewRepo.GetVideoViewCount(ctx, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
@@ -506,7 +506,7 @@ func (suite *ViewTrackingTestSuite) TestGetVideoViewStats_Complete() {
 		// Use different user IDs to avoid ON CONFLICT merging
 		userID := uuid.New()
 		view := &models.VideoView{
-			VideoID:         suite.testVideoID,
+			ContentID:       suite.testContentID,
 			UserID:          &userID,
 			SessionID:       uuid.NewString(),
 			WatchTimeMs:     v.watchTimeMs,
@@ -518,7 +518,7 @@ func (suite *ViewTrackingTestSuite) TestGetVideoViewStats_Complete() {
 	}
 
 	// Act
-	stats, err := suite.viewRepo.GetVideoViewStats(ctx, suite.testVideoID)
+	stats, err := suite.viewRepo.GetVideoViewStats(ctx, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)

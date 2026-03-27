@@ -46,11 +46,11 @@ Authorization: Bearer <your-jwt-token>
 The auth middleware extracts `user_id` from the token and makes it available to handlers.
 
 **Public endpoints** (no auth required):
-- `GetVideoLikes`
-- `GetVideoComments`
+- `GetContentLikes`
+- `GetContentComments`
 - `GetCommentReplies`
-- `GetVideoShares`
-- `GetVideoEngagementStats`
+- `GetContentShares`
+- `GetContentEngagementStats`
 
 ---
 
@@ -181,9 +181,9 @@ Check if the authenticated user has liked a video.
 
 ---
 
-### 4. GetVideoLikes
+### 4. GetContentLikes
 
-**POST** `/ixns.v1.InteractionsService/GetVideoLikes`
+**POST** `/ixns.v1.InteractionsService/GetContentLikes`
 
 Get a paginated list of users who liked a video.
 
@@ -392,9 +392,9 @@ Delete a comment (soft delete).
 
 ---
 
-### 9. GetVideoComments
+### 9. GetContentComments
 
-**POST** `/ixns.v1.InteractionsService/GetVideoComments`
+**POST** `/ixns.v1.InteractionsService/GetContentComments`
 
 Get paginated comments for a video.
 
@@ -589,9 +589,9 @@ Record a video share event.
 
 ---
 
-### 14. GetVideoShares
+### 14. GetContentShares
 
-**POST** `/ixns.v1.InteractionsService/GetVideoShares`
+**POST** `/ixns.v1.InteractionsService/GetContentShares`
 
 Get share statistics for a video.
 
@@ -679,9 +679,9 @@ Remove a bookmark from a video.
 
 ---
 
-### 17. IsVideoBookmarked
+### 17. IsContentBookmarked
 
-**POST** `/ixns.v1.InteractionsService/IsVideoBookmarked`
+**POST** `/ixns.v1.InteractionsService/IsContentBookmarked`
 
 Check if user has bookmarked a video.
 
@@ -708,7 +708,7 @@ Check if user has bookmarked a video.
 
 **POST** `/ixns.v1.InteractionsService/GetUserBookmarks`
 
-Get user's bookmarked videos.
+Get user's bookmarked content items.
 
 **Auth:** Required
 **Handler:** `handler/ixns.go:525`
@@ -1070,9 +1070,9 @@ Track multiple behavioral events in a single request (more efficient).
 
 ## Analytics APIs
 
-### 26. GetVideoInteractionState
+### 26. GetContentInteractionState
 
-**POST** `/ixns.v1.InteractionsService/GetVideoInteractionState`
+**POST** `/ixns.v1.InteractionsService/GetContentInteractionState`
 
 Get all interaction states for a video for the authenticated user.
 
@@ -1107,9 +1107,9 @@ Get all interaction states for a video for the authenticated user.
 
 ---
 
-### 27. BatchGetVideoInteractionStates
+### 27. BatchGetContentInteractionStates
 
-**POST** `/ixns.v1.InteractionsService/BatchGetVideoInteractionStates`
+**POST** `/ixns.v1.InteractionsService/BatchGetContentInteractionStates`
 
 Get interaction states for multiple videos at once.
 
@@ -1149,17 +1149,17 @@ Get interaction states for multiple videos at once.
 
 **Use Case:**
 - Feed rendering - get states for all videos in feed
-- More efficient than calling GetVideoInteractionState for each video
+- More efficient than calling GetContentInteractionState for each video
 
 **Notes:**
 - Only returns `is_liked` and `is_bookmarked` in batch mode
-- For full stats, use GetVideoInteractionState
+- For full stats, use GetContentInteractionState
 
 ---
 
-### 28. GetVideoEngagementStats
+### 28. GetContentEngagementStats
 
-**POST** `/ixns.v1.InteractionsService/GetVideoEngagementStats`
+**POST** `/ixns.v1.InteractionsService/GetContentEngagementStats`
 
 Get comprehensive engagement statistics for a video.
 
@@ -1317,7 +1317,7 @@ Events published for downstream consumers:
 
 ### High-Volume Operations
 - `BatchTrackEvents`: Use for mobile apps to reduce API calls
-- `BatchGetVideoInteractionStates`: Use for feed rendering
+- `BatchGetContentInteractionStates`: Use for feed rendering
 - `UpdateViewProgress`: Call at reasonable intervals (5-10 seconds)
 
 ### Caching Strategy

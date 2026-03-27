@@ -6,18 +6,18 @@ import (
 	"github.com/google/uuid"
 )
 
-// VideoView represents a view session for a video
-type VideoView struct {
-	ID              uuid.UUID  `db:"id"`
-	VideoID         uuid.UUID  `db:"video_id"`
-	UserID          *uuid.UUID `db:"user_id"`
-	SessionID       string     `db:"session_id"`
-	ViewSource      *string    `db:"view_source"`
-	ReferrerVideoID *uuid.UUID `db:"referrer_video_id"`
+// ContentView represents a view session for a video
+type ContentView struct {
+	ID                uuid.UUID  `db:"id"`
+	ContentID         uuid.UUID  `db:"content_id"`
+	UserID            *uuid.UUID `db:"user_id"`
+	SessionID         string     `db:"session_id"`
+	ViewSource        *string    `db:"view_source"`
+	ReferrerContentID *uuid.UUID `db:"referrer_content_id"`
 
 	// Watch metrics
 	WatchTimeMs     int32   `db:"watch_time_ms"`
-	VideoDurationMs *int32  `db:"video_duration_ms"`
+	MediaDurationMs *int32  `db:"media_duration_ms"`
 	WatchPercentage float32 `db:"watch_percentage"`
 	ReplayCount     int32   `db:"replay_count"`
 	LoopCount       int32   `db:"loop_count"`
@@ -65,12 +65,12 @@ const (
 )
 
 // IsSkip returns true if the view was a skip (<2s watch time)
-func (v *VideoView) IsSkip() bool {
+func (v *ContentView) IsSkip() bool {
 	return v.WatchTimeMs < 2000
 }
 
 // IsComplete returns true if the video was watched to completion (>90%)
-func (v *VideoView) IsComplete() bool {
+func (v *ContentView) IsComplete() bool {
 	return v.WatchPercentage >= 0.9
 }
 

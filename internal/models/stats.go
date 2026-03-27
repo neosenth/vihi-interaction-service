@@ -7,9 +7,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// VideoEngagementStats holds aggregated engagement statistics for a video
-type VideoEngagementStats struct {
-	VideoID            uuid.UUID `db:"video_id"`
+// ContentEngagementStats holds aggregated engagement statistics for a video
+type ContentEngagementStats struct {
+	ContentID          uuid.UUID `db:"content_id"`
 	ViewCount          int64     `db:"view_count"`
 	UniqueViewers      int64     `db:"unique_viewers"`
 	TotalWatchTimeMs   int64     `db:"total_watch_time_ms"`
@@ -108,12 +108,12 @@ const (
 
 // EntityType for counters
 const (
-	EntityTypeVideo   = "video"
+	EntityTypeContent = "video"
 	EntityTypeComment = "comment"
 )
 
-// VideoInteractionState holds all interaction states for a video
-type VideoInteractionState struct {
+// ContentInteractionState holds all interaction states for a video
+type ContentInteractionState struct {
 	IsLiked            bool  `db:"is_liked"`
 	IsBookmarked       bool  `db:"is_bookmarked"`
 	IsFollowingCreator bool  `db:"-"` // Populated from user service
