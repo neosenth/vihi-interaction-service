@@ -45,6 +45,8 @@ func (suite *LikeServiceTestSuite) SetupSuite() {
 	bookmarkRepo := repository.NewBookmarkRepository(db)
 	viewRepo := repository.NewViewRepository(db)
 	eventRepo := repository.NewEventRepository(db)
+	eventLogRepo := repository.NewInteractionEventLogRepository(db)
+	outboxRepo := repository.NewInteractionOutboxRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
 	flagsRepo := repository.NewInteractionFlagsRepository(db)
@@ -60,6 +62,7 @@ func (suite *LikeServiceTestSuite) SetupSuite() {
 
 	// Create service
 	suite.service = service.NewInteractionService(
+		db,
 		service.DefaultConfig(),
 		redisClient,
 		natsPublisher,
@@ -69,6 +72,8 @@ func (suite *LikeServiceTestSuite) SetupSuite() {
 		bookmarkRepo,
 		viewRepo,
 		eventRepo,
+		eventLogRepo,
+		outboxRepo,
 		reportRepo,
 		statsRepo,
 		flagsRepo,
@@ -132,7 +137,7 @@ func (suite *LikeServiceTestSuite) TestLikeVideo_Toggle_ToUnlike() {
 	require.NoError(suite.T(), err)
 
 	// Verify initial state
-	isLiked, err := suite.service.IsVideoLiked(ctx, suite.testUserID, suite.testContentID)
+	isLiked, err := suite.service.IsContentLiked(ctx, suite.testUserID, suite.testContentID)
 	require.NoError(suite.T(), err)
 	assert.True(suite.T(), isLiked, "Video should be liked initially")
 
@@ -230,8 +235,8 @@ func (suite *LikeServiceTestSuite) TestUnlikeVideo_Idempotent() {
 	assert.Equal(suite.T(), int64(0), count)
 }
 
-// TestIsVideoLiked_True tests checking liked status
-func (suite *LikeServiceTestSuite) TestIsVideoLiked_True() {
+// TestIsContentLiked_True tests checking liked status
+func (suite *LikeServiceTestSuite) TestIsContentLiked_True() {
 	ctx := context.Background()
 
 	// Arrange - Like video
@@ -239,19 +244,19 @@ func (suite *LikeServiceTestSuite) TestIsVideoLiked_True() {
 	require.NoError(suite.T(), err)
 
 	// Act
-	isLiked, err := suite.service.IsVideoLiked(ctx, suite.testUserID, suite.testContentID)
+	isLiked, err := suite.service.IsContentLiked(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)
 	assert.True(suite.T(), isLiked)
 }
 
-// TestIsVideoLiked_False tests checking unliked status
-func (suite *LikeServiceTestSuite) TestIsVideoLiked_False() {
+// TestIsContentLiked_False tests checking unliked status
+func (suite *LikeServiceTestSuite) TestIsContentLiked_False() {
 	ctx := context.Background()
 
 	// Act - Check video that was never liked
-	isLiked, err := suite.service.IsVideoLiked(ctx, suite.testUserID, suite.testContentID)
+	isLiked, err := suite.service.IsContentLiked(ctx, suite.testUserID, suite.testContentID)
 
 	// Assert
 	assert.NoError(suite.T(), err)

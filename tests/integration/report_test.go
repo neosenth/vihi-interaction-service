@@ -44,6 +44,8 @@ func (suite *ReportServiceTestSuite) SetupSuite() {
 	bookmarkRepo := repository.NewBookmarkRepository(db)
 	viewRepo := repository.NewViewRepository(db)
 	eventRepo := repository.NewEventRepository(db)
+	eventLogRepo := repository.NewInteractionEventLogRepository(db)
+	outboxRepo := repository.NewInteractionOutboxRepository(db)
 	suite.reportRepo = repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
 	flagsRepo := repository.NewInteractionFlagsRepository(db)
@@ -59,6 +61,7 @@ func (suite *ReportServiceTestSuite) SetupSuite() {
 
 	// Create service
 	suite.service = service.NewInteractionService(
+		db,
 		service.DefaultConfig(),
 		redisClient,
 		natsPublisher,
@@ -68,6 +71,8 @@ func (suite *ReportServiceTestSuite) SetupSuite() {
 		bookmarkRepo,
 		viewRepo,
 		eventRepo,
+		eventLogRepo,
+		outboxRepo,
 		suite.reportRepo,
 		statsRepo,
 		flagsRepo,

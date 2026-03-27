@@ -24,6 +24,10 @@ func NewEventRepository(db *sqlx.DB) *EventRepository {
 
 // Create inserts a new event record
 func (r *EventRepository) Create(ctx context.Context, event *models.ContentEvent) error {
+	return r.CreateTx(ctx, r.db, event)
+}
+
+func (r *EventRepository) CreateTx(ctx context.Context, exec dbExecutor, event *models.ContentEvent) error {
 	if event.ID == uuid.Nil {
 		event.ID = uuid.New()
 	}
@@ -41,7 +45,7 @@ func (r *EventRepository) Create(ctx context.Context, event *models.ContentEvent
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`
 
-	_, err = r.db.ExecContext(ctx, query,
+	_, err = exec.ExecContext(ctx, query,
 		event.ID, event.ContentID, event.UserID, event.SessionID, event.ViewID, event.EventType,
 		event.PlaybackPositionMs, event.ClientTimestamp, event.ServerTimestamp, metadataJSON,
 	)
@@ -54,6 +58,10 @@ func (r *EventRepository) Create(ctx context.Context, event *models.ContentEvent
 
 // BatchCreate inserts multiple events
 func (r *EventRepository) BatchCreate(ctx context.Context, events []*models.ContentEvent) (int, error) {
+	return r.BatchCreateTx(ctx, nil, events)
+}
+
+func (r *EventRepository) BatchCreateTx(ctx context.Context, tx *sqlx.Tx, events []*models.ContentEvent) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
 	}
@@ -68,11 +76,16 @@ func (r *EventRepository) BatchCreate(ctx context.Context, events []*models.Cont
 	now := time.Now()
 	inserted := 0
 
-	tx, err := r.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("failed to begin transaction: %w", err)
+	ownsTx := false
+	var err error
+	if tx == nil {
+		tx, err = r.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return 0, fmt.Errorf("failed to begin transaction: %w", err)
+		}
+		ownsTx = true
+		defer tx.Rollback()
 	}
-	defer tx.Rollback()
 
 	stmt, err := tx.PrepareContext(ctx, query)
 	if err != nil {
@@ -96,14 +109,15 @@ func (r *EventRepository) BatchCreate(ctx context.Context, events []*models.Cont
 			event.PlaybackPositionMs, event.ClientTimestamp, event.ServerTimestamp, metadataJSON,
 		)
 		if err != nil {
-			// Log but continue with other events
-			continue
+			return inserted, fmt.Errorf("failed to create batch event %s: %w", event.ID, err)
 		}
 		inserted++
 	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("failed to commit transaction: %w", err)
+	if ownsTx {
+		if err := tx.Commit(); err != nil {
+			return 0, fmt.Errorf("failed to commit transaction: %w", err)
+		}
 	}
 
 	return inserted, nil

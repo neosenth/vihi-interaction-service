@@ -23,8 +23,24 @@ func NewLikeRepository(db *sqlx.DB) *LikeRepository {
 	return &LikeRepository{db: db}
 }
 
+func (r *LikeRepository) IsContentLikedTx(ctx context.Context, tx *sqlx.Tx, userID, contentID uuid.UUID) (bool, error) {
+	if tx == nil {
+		return false, fmt.Errorf("transaction is required")
+	}
+	query := `SELECT EXISTS(SELECT 1 FROM content_likes WHERE user_id = $1 AND content_id = $2)`
+	var exists bool
+	if err := tx.GetContext(ctx, &exists, query, userID, contentID); err != nil {
+		return false, fmt.Errorf("failed to check like: %w", err)
+	}
+	return exists, nil
+}
+
 // CreateContentLike creates a new video like
 func (r *LikeRepository) CreateContentLike(ctx context.Context, userID, contentID uuid.UUID) (*models.ContentLike, error) {
+	return r.CreateContentLikeTx(ctx, r.db, userID, contentID)
+}
+
+func (r *LikeRepository) CreateContentLikeTx(ctx context.Context, exec dbExecutor, userID, contentID uuid.UUID) (*models.ContentLike, error) {
 	like := &models.ContentLike{
 		ID:        uuid.New(),
 		UserID:    userID,
@@ -39,11 +55,14 @@ func (r *LikeRepository) CreateContentLike(ctx context.Context, userID, contentI
 		RETURNING id, created_at
 	`
 
-	err := r.db.QueryRowContext(ctx, query, like.ID, like.UserID, like.ContentID, like.CreatedAt).
+	err := exec.QueryRowContext(ctx, query, like.ID, like.UserID, like.ContentID, like.CreatedAt).
 		Scan(&like.ID, &like.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// Already liked - return existing
+			if tx, ok := exec.(*sqlx.Tx); ok {
+				return r.getContentLikeExec(ctx, tx, userID, contentID)
+			}
 			return r.GetContentLike(ctx, userID, contentID)
 		}
 		return nil, fmt.Errorf("failed to create like: %w", err)
@@ -54,17 +73,25 @@ func (r *LikeRepository) CreateContentLike(ctx context.Context, userID, contentI
 
 // DeleteContentLike removes a video like
 func (r *LikeRepository) DeleteContentLike(ctx context.Context, userID, contentID uuid.UUID) error {
+	return r.DeleteContentLikeTx(ctx, r.db, userID, contentID)
+}
+
+func (r *LikeRepository) DeleteContentLikeTx(ctx context.Context, exec dbExecutor, userID, contentID uuid.UUID) error {
 	query := `DELETE FROM content_likes WHERE user_id = $1 AND content_id = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, contentID)
+	_, err := exec.ExecContext(ctx, query, userID, contentID)
 	return err
 }
 
 // GetContentLike retrieves a specific like
 func (r *LikeRepository) GetContentLike(ctx context.Context, userID, contentID uuid.UUID) (*models.ContentLike, error) {
+	return r.getContentLikeExec(ctx, r.db, userID, contentID)
+}
+
+func (r *LikeRepository) getContentLikeExec(ctx context.Context, exec dbExecutor, userID, contentID uuid.UUID) (*models.ContentLike, error) {
 	query := `SELECT id, user_id, content_id, created_at FROM content_likes WHERE user_id = $1 AND content_id = $2`
 
 	var like models.ContentLike
-	if err := r.db.GetContext(ctx, &like, query, userID, contentID); err != nil {
+	if err := exec.GetContext(ctx, &like, query, userID, contentID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -88,10 +115,14 @@ func (r *LikeRepository) IsContentLiked(ctx context.Context, userID, contentID u
 
 // GetContentLikeCount returns the like count for a video
 func (r *LikeRepository) GetContentLikeCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	return r.GetContentLikeCountTx(ctx, r.db, contentID)
+}
+
+func (r *LikeRepository) GetContentLikeCountTx(ctx context.Context, exec dbExecutor, contentID uuid.UUID) (int64, error) {
 	query := `SELECT COUNT(*) FROM content_likes WHERE content_id = $1`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
+	if err := exec.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get like count: %w", err)
 	}
 

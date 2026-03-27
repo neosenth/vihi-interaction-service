@@ -112,12 +112,15 @@ func main() {
 	bookmarkRepo := repository.NewBookmarkRepository(db)
 	viewRepo := repository.NewViewRepository(db)
 	eventRepo := repository.NewEventRepository(db)
+	eventLogRepo := repository.NewInteractionEventLogRepository(db)
+	outboxRepo := repository.NewInteractionOutboxRepository(db)
 	reportRepo := repository.NewReportRepository(db)
 	statsRepo := repository.NewStatsRepository(db)
 	flagsRepo := repository.NewInteractionFlagsRepository(db)
 
 	// Initialize service
 	interactionService := service.NewInteractionService(
+		db,
 		service.Config{
 			MaxCommentLength:  cfg.Service.MaxCommentLength,
 			ViewSessionWindow: cfg.Service.ViewSessionWindow,
@@ -135,10 +138,15 @@ func main() {
 		bookmarkRepo,
 		viewRepo,
 		eventRepo,
+		eventLogRepo,
+		outboxRepo,
 		reportRepo,
 		statsRepo,
 		flagsRepo,
 	)
+	outboxDispatcher := service.NewInteractionOutboxDispatcher(outboxRepo, natsPublisher)
+	outboxDispatcher.Start()
+	defer outboxDispatcher.Stop()
 
 	// User client for resolving likers and comment authors (GetContentLikes,
 	// Comment.User).

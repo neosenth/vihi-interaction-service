@@ -23,8 +23,24 @@ func NewBookmarkRepository(db *sqlx.DB) *BookmarkRepository {
 	return &BookmarkRepository{db: db}
 }
 
+func (r *BookmarkRepository) IsBookmarkedTx(ctx context.Context, tx *sqlx.Tx, userID, contentID uuid.UUID) (bool, error) {
+	if tx == nil {
+		return false, fmt.Errorf("transaction is required")
+	}
+	query := `SELECT EXISTS(SELECT 1 FROM bookmarks WHERE user_id = $1 AND content_id = $2)`
+	var exists bool
+	if err := tx.GetContext(ctx, &exists, query, userID, contentID); err != nil {
+		return false, fmt.Errorf("failed to check bookmark: %w", err)
+	}
+	return exists, nil
+}
+
 // Create inserts a new bookmark
 func (r *BookmarkRepository) Create(ctx context.Context, bookmark *models.Bookmark) error {
+	return r.CreateTx(ctx, r.db, bookmark)
+}
+
+func (r *BookmarkRepository) CreateTx(ctx context.Context, exec dbExecutor, bookmark *models.Bookmark) error {
 	if bookmark.ID == uuid.Nil {
 		bookmark.ID = uuid.New()
 	}
@@ -36,7 +52,7 @@ func (r *BookmarkRepository) Create(ctx context.Context, bookmark *models.Bookma
 		ON CONFLICT (user_id, content_id) DO NOTHING
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := exec.ExecContext(ctx, query,
 		bookmark.ID, bookmark.UserID, bookmark.ContentID, bookmark.CollectionID, bookmark.CreatedAt,
 	)
 	if err != nil {
@@ -48,8 +64,12 @@ func (r *BookmarkRepository) Create(ctx context.Context, bookmark *models.Bookma
 
 // Delete removes a bookmark
 func (r *BookmarkRepository) Delete(ctx context.Context, userID, contentID uuid.UUID) error {
+	return r.DeleteTx(ctx, r.db, userID, contentID)
+}
+
+func (r *BookmarkRepository) DeleteTx(ctx context.Context, exec dbExecutor, userID, contentID uuid.UUID) error {
 	query := `DELETE FROM bookmarks WHERE user_id = $1 AND content_id = $2`
-	_, err := r.db.ExecContext(ctx, query, userID, contentID)
+	_, err := exec.ExecContext(ctx, query, userID, contentID)
 	return err
 }
 
@@ -86,10 +106,14 @@ func (r *BookmarkRepository) IsBookmarked(ctx context.Context, userID, contentID
 
 // GetContentBookmarkCount returns the bookmark count for a video
 func (r *BookmarkRepository) GetContentBookmarkCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	return r.GetContentBookmarkCountTx(ctx, r.db, contentID)
+}
+
+func (r *BookmarkRepository) GetContentBookmarkCountTx(ctx context.Context, exec dbExecutor, contentID uuid.UUID) (int64, error) {
 	query := `SELECT COUNT(*) FROM bookmarks WHERE content_id = $1`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
+	if err := exec.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get bookmark count: %w", err)
 	}
 

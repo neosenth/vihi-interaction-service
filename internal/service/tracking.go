@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,43 +41,42 @@ func (s *InteractionService) TrackContentView(ctx context.Context, input TrackCo
 		return nil, errutil.ErrInvalidSessionID
 	}
 
-	// Check for existing view session (deduplication)
-	var isNewView bool
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin view transaction: %w", err)
+	}
+	defer tx.Rollback()
+
 	var existingView *models.ContentView
 
-	if input.UserID != nil {
-		// Check Redis for recent view (30-min window)
-		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
-		exists, _ := s.redis.Exists(ctx, dedupeKey).Result()
+		if input.UserID != nil {
+			lockKey := fmt.Sprintf("view:%s:%s", input.UserID.String(), input.ContentID.String())
+			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, lockKey); err != nil {
+				return nil, fmt.Errorf("acquire view lock: %w", err)
+			}
 
-		if exists > 0 {
-			// Get existing view from Redis
-			viewIDStr, _ := s.redis.Get(ctx, dedupeKey).Result()
-			if viewIDStr != "" {
-				viewID, err := uuid.Parse(viewIDStr)
-				if err == nil {
-					existingView, _ = s.viewRepo.GetByID(ctx, viewID)
+			if s.redis != nil {
+				dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
+				viewIDStr, err := s.redis.Get(ctx, dedupeKey).Result()
+				if err == nil && viewIDStr != "" {
+					if viewID, parseErr := uuid.Parse(viewIDStr); parseErr == nil {
+						existingView, _ = s.viewRepo.GetByIDTx(ctx, tx, viewID)
+					}
 				}
 			}
-		}
 
-		if existingView == nil {
-			// Also check database for recent views
-			existingView, _ = s.viewRepo.GetRecentViewByUserAndContent(ctx, *input.UserID, input.ContentID, s.config.ViewSessionWindow)
+			if existingView == nil {
+				existingView, _ = s.viewRepo.GetRecentViewByUserAndContentTx(ctx, tx, *input.UserID, input.ContentID, s.config.ViewSessionWindow)
 		}
 	}
 
 	if existingView != nil {
-		// Continue existing session
-		isNewView = false
 		return &TrackContentViewOutput{
 			ViewID:    existingView.ID,
 			IsNewView: false,
 		}, nil
 	}
 
-	// Create new view
-	isNewView = true
 	view := &models.ContentView{
 		ContentID:         input.ContentID,
 		UserID:            input.UserID,
@@ -100,44 +98,44 @@ func (s *InteractionService) TrackContentView(ctx context.Context, input TrackCo
 		view.CountryCode = &input.CountryCode
 	}
 
-	if err := s.viewRepo.Create(ctx, view); err != nil {
+	if err := s.viewRepo.CreateTx(ctx, tx, view); err != nil {
 		return nil, fmt.Errorf("failed to create view: %w", err)
 	}
 
-	// Store in Redis for deduplication
+	startPayload := interactionViewPayload{
+		EventType: natspkg.EventTypeViewStarted,
+		ContentID: input.ContentID.String(),
+		ViewID:    view.ID.String(),
+		SessionID: input.SessionID,
+		Source:    input.Source,
+		IsNewView: true,
+	}
 	if input.UserID != nil {
-		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
-		s.redis.Set(ctx, dedupeKey, view.ID.String(), s.config.ViewSessionWindow)
+		startPayload.UserID = input.UserID.String()
+	}
+	if input.ReferrerContentID != nil {
+		startPayload.ReferrerContentID = input.ReferrerContentID.String()
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeViewStarted, input.ContentID, input.UserID, uuidPtr(view.ID), startPayload); err != nil {
+		return nil, fmt.Errorf("enqueue view started event: %w", err)
+	}
+	countedPayload := startPayload
+	countedPayload.EventType = natspkg.EventTypeViewCounted
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeViewCounted, input.ContentID, input.UserID, uuidPtr(view.ID), countedPayload); err != nil {
+		return nil, fmt.Errorf("enqueue view counted event: %w", err)
 	}
 
-	// Publish event
-	if s.natsPublisher != nil {
-		go func() {
-			event := natspkg.ViewEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeViewStarted,
-					ContentID: input.ContentID.String(),
-				},
-				ViewID:    view.ID.String(),
-				SessionID: input.SessionID,
-				Source:    input.Source,
-				IsNewView: isNewView,
-			}
-			if input.UserID != nil {
-				event.UserID = input.UserID.String()
-			}
-			if input.ReferrerContentID != nil {
-				event.ReferrerContentID = input.ReferrerContentID.String()
-			}
-			if err := s.natsPublisher.PublishViewEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish view event", "error", err)
-			}
-		}()
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit view transaction: %w", err)
+	}
+	if input.UserID != nil && s.redis != nil {
+		dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
+		_ = s.redis.Set(ctx, dedupeKey, view.ID.String(), s.config.ViewSessionWindow).Err()
 	}
 
 	return &TrackContentViewOutput{
 		ViewID:    view.ID,
-		IsNewView: isNewView,
+		IsNewView: true,
 	}, nil
 }
 
@@ -174,8 +172,12 @@ type CompleteViewSessionInput struct {
 
 // CompleteViewSession completes a view session
 func (s *InteractionService) CompleteViewSession(ctx context.Context, input CompleteViewSessionInput) error {
-	// Get view to retrieve video info for event
-	view, err := s.viewRepo.GetByID(ctx, input.ViewID)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin complete view transaction: %w", err)
+	}
+	defer tx.Rollback()
+	view, err := s.viewRepo.GetByIDTx(ctx, tx, input.ViewID)
 	if err != nil {
 		return fmt.Errorf("failed to get view: %w", err)
 	}
@@ -184,38 +186,32 @@ func (s *InteractionService) CompleteViewSession(ctx context.Context, input Comp
 	}
 
 	// Complete the view
-	if err := s.viewRepo.Complete(ctx, input.ViewID, input.FinalWatchTimeMs, input.FinalWatchPercent, input.ReplayCount, input.LoopCount, input.ExitReason); err != nil {
+	if err := s.viewRepo.CompleteTx(ctx, tx, input.ViewID, input.FinalWatchTimeMs, input.FinalWatchPercent, input.ReplayCount, input.LoopCount, input.ExitReason); err != nil {
 		return fmt.Errorf("failed to complete view: %w", err)
 	}
-
-	// Publish completion event
-	if s.natsPublisher != nil {
-		go func() {
-			event := natspkg.ViewEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeViewCompleted,
-					ContentID: view.ContentID.String(),
-				},
-				ViewID:          input.ViewID.String(),
-				SessionID:       view.SessionID,
-				WatchTimeMs:     input.FinalWatchTimeMs,
-				WatchPercentage: input.FinalWatchPercent,
-				ReplayCount:     input.ReplayCount,
-				LoopCount:       input.LoopCount,
-				ExitReason:      input.ExitReason,
-			}
-			if view.UserID != nil {
-				event.UserID = view.UserID.String()
-			}
-			if view.ViewSource != nil {
-				event.Source = *view.ViewSource
-			}
-			if err := s.natsPublisher.PublishViewEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish view completion event", "error", err)
-			}
-		}()
+	payload := interactionViewPayload{
+		EventType:       natspkg.EventTypeViewCompleted,
+		ContentID:       view.ContentID.String(),
+		ViewID:          input.ViewID.String(),
+		SessionID:       view.SessionID,
+		WatchTimeMs:     input.FinalWatchTimeMs,
+		WatchPercentage: input.FinalWatchPercent,
+		ReplayCount:     input.ReplayCount,
+		LoopCount:       input.LoopCount,
+		ExitReason:      input.ExitReason,
 	}
-
+	if view.UserID != nil {
+		payload.UserID = view.UserID.String()
+	}
+	if view.ViewSource != nil {
+		payload.Source = *view.ViewSource
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeViewCompleted, view.ContentID, view.UserID, uuidPtr(view.ID), payload); err != nil {
+		return fmt.Errorf("enqueue view completed event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit complete view transaction: %w", err)
+	}
 	return nil
 }
 
@@ -260,35 +256,34 @@ func (s *InteractionService) TrackContentEvent(ctx context.Context, input TrackC
 		}
 	}
 
-	if err := s.eventRepo.Create(ctx, event); err != nil {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin behavioral event transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.eventRepo.CreateTx(ctx, tx, event); err != nil {
 		return fmt.Errorf("failed to create event: %w", err)
 	}
-
-	// Publish behavioral event for ML pipeline
-	if s.natsPublisher != nil {
-		go func() {
-			natsEvent := natspkg.BehavioralEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeBehavioral,
-					ContentID: input.ContentID.String(),
-				},
-				SessionID:          input.SessionID,
-				BehaviorType:       input.EventType,
-				PlaybackPositionMs: input.PlaybackPositionMs,
-				Metadata:           input.Metadata,
-			}
-			if input.UserID != nil {
-				natsEvent.UserID = input.UserID.String()
-			}
-			if input.ViewID != nil {
-				natsEvent.ViewID = input.ViewID.String()
-			}
-			if err := s.natsPublisher.PublishBehavioralEvent(context.Background(), natsEvent); err != nil {
-				slog.Error("Failed to publish behavioral event", "error", err)
-			}
-		}()
+	payload := interactionBehavioralPayload{
+		EventType:          natspkg.EventTypeBehavioral,
+		ContentID:          input.ContentID.String(),
+		SessionID:          input.SessionID,
+		BehaviorType:       input.EventType,
+		PlaybackPositionMs: input.PlaybackPositionMs,
+		Metadata:           input.Metadata,
 	}
-
+	if input.UserID != nil {
+		payload.UserID = input.UserID.String()
+	}
+	if input.ViewID != nil {
+		payload.ViewID = input.ViewID.String()
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeBehavioral, input.ContentID, input.UserID, input.ViewID, payload); err != nil {
+		return fmt.Errorf("enqueue behavioral event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit behavioral event transaction: %w", err)
+	}
 	return nil
 }
 
@@ -305,7 +300,6 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 	}
 
 	events := make([]*models.ContentEvent, 0, len(input.Events))
-	natsEvents := make([]natspkg.BehavioralEvent, 0, len(input.Events))
 	rejected := 0
 
 	for _, e := range input.Events {
@@ -336,42 +330,50 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 		}
 
 		events = append(events, event)
-
-		// Prepare NATS event
-		natsEvent := natspkg.BehavioralEvent{
-			BaseEvent: natspkg.BaseEvent{
-				EventType: natspkg.EventTypeBehavioral,
-				ContentID: e.ContentID.String(),
-			},
-			SessionID:          input.SessionID,
-			BehaviorType:       e.EventType,
-			PlaybackPositionMs: e.PlaybackPositionMs,
-			Metadata:           e.Metadata,
-		}
-		if e.UserID != nil {
-			natsEvent.UserID = e.UserID.String()
-		}
-		if e.ViewID != nil {
-			natsEvent.ViewID = e.ViewID.String()
-		}
-		natsEvents = append(natsEvents, natsEvent)
 	}
 
-	// Batch insert to database
-	inserted, err := s.eventRepo.BatchCreate(ctx, events)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return 0, len(input.Events), fmt.Errorf("begin batch event transaction: %w", err)
+	}
+	defer tx.Rollback()
+	inserted, err := s.eventRepo.BatchCreateTx(ctx, tx, events)
 	if err != nil {
 		return 0, len(input.Events), fmt.Errorf("failed to batch create events: %w", err)
 	}
-
-	// Batch publish to NATS
-	if s.natsPublisher != nil {
-		go func() {
-			if err := s.natsPublisher.PublishBehavioralEvents(context.Background(), natsEvents); err != nil {
-				slog.Error("Failed to publish batch behavioral events", "error", err)
+	for idx, event := range events {
+		userIDPtr := event.UserID
+		viewIDPtr := event.ViewID
+		var payloadMetadata map[string]string
+		if len(input.Events[idx].Metadata) > 0 {
+			payloadMetadata = make(map[string]string, len(input.Events[idx].Metadata))
+			for key, value := range input.Events[idx].Metadata {
+				payloadMetadata[key] = value
 			}
-		}()
+		}
+		payload := interactionBehavioralPayload{
+			EventType:          natspkg.EventTypeBehavioral,
+			ContentID:          event.ContentID.String(),
+			SessionID:          event.SessionID,
+			BehaviorType:       event.EventType,
+			Metadata:           payloadMetadata,
+		}
+		if userIDPtr != nil {
+			payload.UserID = userIDPtr.String()
+		}
+		if viewIDPtr != nil {
+			payload.ViewID = viewIDPtr.String()
+		}
+		if event.PlaybackPositionMs != nil {
+			payload.PlaybackPositionMs = *event.PlaybackPositionMs
+		}
+		if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeBehavioral, event.ContentID, userIDPtr, viewIDPtr, payload); err != nil {
+			return inserted, rejected, fmt.Errorf("enqueue batch behavioral event: %w", err)
+		}
 	}
-
+	if err := tx.Commit(); err != nil {
+		return inserted, rejected, fmt.Errorf("commit batch event transaction: %w", err)
+	}
 	return inserted, rejected, nil
 }
 

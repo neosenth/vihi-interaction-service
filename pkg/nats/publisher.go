@@ -67,6 +67,13 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
+func (p *Publisher) SubjectEvents() string {
+	if p == nil {
+		return ""
+	}
+	return p.config.SubjectEvents
+}
+
 // Event types
 const (
 	EventTypeLikeCreated     = "interaction.like.created"
@@ -80,6 +87,7 @@ const (
 	EventTypeBookmarkCreated = "interaction.bookmark.created"
 	EventTypeBookmarkDeleted = "interaction.bookmark.deleted"
 	EventTypeViewStarted     = "interaction.view.started"
+	EventTypeViewCounted     = "interaction.view.counted"
 	EventTypeViewCompleted   = "interaction.view.completed"
 	EventTypeBehavioral      = "interaction.behavioral"
 )
@@ -170,8 +178,12 @@ type BehavioralEvent struct {
 
 // PublishLikeEvent publishes a like event
 func (p *Publisher) PublishLikeEvent(ctx context.Context, event LikeEvent) error {
-	event.EventID = uuid.New().String()
-	event.Timestamp = time.Now()
+	if strings.TrimSpace(event.EventID) == "" {
+		event.EventID = uuid.New().String()
+	}
+	if event.Timestamp.IsZero() {
+		event.Timestamp = time.Now()
+	}
 	// Ensure EventType is set if not already
 	if event.EventType == "" {
 		event.EventType = EventTypeLikeCreated // Defaulting to created, logic might need check based on IsLiked
@@ -184,8 +196,12 @@ func (p *Publisher) PublishLikeEvent(ctx context.Context, event LikeEvent) error
 
 // PublishCommentEvent publishes a comment event
 func (p *Publisher) PublishCommentEvent(ctx context.Context, event CommentEvent) error {
-	event.EventID = uuid.New().String()
-	event.Timestamp = time.Now()
+	if strings.TrimSpace(event.EventID) == "" {
+		event.EventID = uuid.New().String()
+	}
+	if event.Timestamp.IsZero() {
+		event.Timestamp = time.Now()
+	}
 	if event.EventType == "" {
 		event.EventType = EventTypeCommentCreated
 	}
@@ -194,8 +210,12 @@ func (p *Publisher) PublishCommentEvent(ctx context.Context, event CommentEvent)
 
 // PublishShareEvent publishes a share event
 func (p *Publisher) PublishShareEvent(ctx context.Context, event ShareEvent) error {
-	event.EventID = uuid.New().String()
-	event.Timestamp = time.Now()
+	if strings.TrimSpace(event.EventID) == "" {
+		event.EventID = uuid.New().String()
+	}
+	if event.Timestamp.IsZero() {
+		event.Timestamp = time.Now()
+	}
 	if event.EventType == "" {
 		event.EventType = EventTypeShareCreated
 	}
@@ -204,8 +224,12 @@ func (p *Publisher) PublishShareEvent(ctx context.Context, event ShareEvent) err
 
 // PublishBookmarkEvent publishes a bookmark event.
 func (p *Publisher) PublishBookmarkEvent(ctx context.Context, event BookmarkEvent) error {
-	event.EventID = uuid.New().String()
-	event.Timestamp = time.Now()
+	if strings.TrimSpace(event.EventID) == "" {
+		event.EventID = uuid.New().String()
+	}
+	if event.Timestamp.IsZero() {
+		event.Timestamp = time.Now()
+	}
 	if event.EventType == "" {
 		event.EventType = EventTypeBookmarkCreated
 		if !event.IsBookmarked {
@@ -217,8 +241,12 @@ func (p *Publisher) PublishBookmarkEvent(ctx context.Context, event BookmarkEven
 
 // PublishViewEvent publishes a view event
 func (p *Publisher) PublishViewEvent(ctx context.Context, event ViewEvent) error {
-	event.EventID = uuid.New().String()
-	event.Timestamp = time.Now()
+	if strings.TrimSpace(event.EventID) == "" {
+		event.EventID = uuid.New().String()
+	}
+	if event.Timestamp.IsZero() {
+		event.Timestamp = time.Now()
+	}
 	if event.EventType == "" {
 		event.EventType = EventTypeViewStarted // Default
 		if event.WatchPercentage >= 100 {
@@ -230,8 +258,12 @@ func (p *Publisher) PublishViewEvent(ctx context.Context, event ViewEvent) error
 
 // PublishBehavioralEvent publishes a behavioral event
 func (p *Publisher) PublishBehavioralEvent(ctx context.Context, event BehavioralEvent) error {
-	event.EventID = uuid.New().String()
-	event.Timestamp = time.Now()
+	if strings.TrimSpace(event.EventID) == "" {
+		event.EventID = uuid.New().String()
+	}
+	if event.Timestamp.IsZero() {
+		event.Timestamp = time.Now()
+	}
 	if event.EventType == "" {
 		event.EventType = EventTypeBehavioral
 	}
@@ -245,8 +277,12 @@ func (p *Publisher) PublishBehavioralEvents(ctx context.Context, events []Behavi
 	}
 
 	for _, event := range events {
-		event.EventID = uuid.New().String()
-		event.Timestamp = time.Now()
+		if strings.TrimSpace(event.EventID) == "" {
+			event.EventID = uuid.New().String()
+		}
+		if event.Timestamp.IsZero() {
+			event.Timestamp = time.Now()
+		}
 		if event.EventType == "" {
 			event.EventType = EventTypeBehavioral
 		}
@@ -270,15 +306,7 @@ func (p *Publisher) PublishBehavioralEvents(ctx context.Context, events []Behavi
 			continue
 		}
 
-		msg := &nats.Msg{
-			Subject: p.config.SubjectEvents,
-			Data:    ceBytes,
-			Header: nats.Header{
-				"X-Message-Key": []string{event.ContentID},
-				"Nats-Msg-Id":   []string{event.EventID},
-			},
-		}
-		if _, err := p.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
+		if err := p.PublishRaw(ctx, p.config.SubjectEvents, event.ContentID, event.EventID, ceBytes); err != nil {
 			slog.Error("Failed to publish batch event",
 				"subject", p.config.SubjectEvents,
 				"event_id", event.EventID,
@@ -287,6 +315,25 @@ func (p *Publisher) PublishBehavioralEvents(ctx context.Context, events []Behavi
 		}
 	}
 
+	return nil
+}
+
+func (p *Publisher) PublishRaw(ctx context.Context, subject, key, eventID string, payload []byte) error {
+	msg := &nats.Msg{
+		Subject: subject,
+		Data:    payload,
+		Header: nats.Header{
+			"X-Message-Key": []string{key},
+			"Nats-Msg-Id":   []string{eventID},
+		},
+	}
+	if _, err := p.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
+		slog.Error("Failed to publish raw event",
+			"subject", subject,
+			"key", key,
+			"error", err)
+		return err
+	}
 	return nil
 }
 

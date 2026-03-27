@@ -25,6 +25,10 @@ func NewViewRepository(db *sqlx.DB) *ViewRepository {
 
 // Create inserts a new view record
 func (r *ViewRepository) Create(ctx context.Context, view *models.ContentView) error {
+	return r.CreateTx(ctx, r.db, view)
+}
+
+func (r *ViewRepository) CreateTx(ctx context.Context, exec dbExecutor, view *models.ContentView) error {
 	if view.ID == uuid.Nil {
 		view.ID = uuid.New()
 	}
@@ -46,7 +50,7 @@ func (r *ViewRepository) Create(ctx context.Context, view *models.ContentView) e
 		RETURNING id
 	`
 
-	err := r.db.QueryRowContext(ctx, query,
+	err := exec.QueryRowContext(ctx, query,
 		view.ID, view.ContentID, view.UserID, view.SessionID, view.ViewSource, view.ReferrerContentID,
 		view.WatchTimeMs, view.MediaDurationMs, view.WatchPercentage, view.ReplayCount, view.LoopCount,
 		view.IsSoundOn, view.IsFullscreen, view.ExitReason, view.StartedAt,
@@ -62,6 +66,10 @@ func (r *ViewRepository) Create(ctx context.Context, view *models.ContentView) e
 
 // GetByID retrieves a view by ID
 func (r *ViewRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.ContentView, error) {
+	return r.GetByIDTx(ctx, r.db, id)
+}
+
+func (r *ViewRepository) GetByIDTx(ctx context.Context, exec dbExecutor, id uuid.UUID) (*models.ContentView, error) {
 	query := `
 		SELECT id, content_id, user_id, session_id, view_source, referrer_content_id,
 		       watch_time_ms, media_duration_ms, watch_percentage, replay_count, loop_count,
@@ -71,7 +79,7 @@ func (r *ViewRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Con
 	`
 
 	var view models.ContentView
-	if err := r.db.GetContext(ctx, &view, query, id); err != nil {
+	if err := exec.GetContext(ctx, &view, query, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -83,6 +91,10 @@ func (r *ViewRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Con
 
 // GetRecentViewByUserAndContent checks for a recent view session
 func (r *ViewRepository) GetRecentViewByUserAndContent(ctx context.Context, userID, contentID uuid.UUID, sessionWindow time.Duration) (*models.ContentView, error) {
+	return r.GetRecentViewByUserAndContentTx(ctx, r.db, userID, contentID, sessionWindow)
+}
+
+func (r *ViewRepository) GetRecentViewByUserAndContentTx(ctx context.Context, exec dbExecutor, userID, contentID uuid.UUID, sessionWindow time.Duration) (*models.ContentView, error) {
 	query := `
 		SELECT id, content_id, user_id, session_id, view_source, referrer_content_id,
 		       watch_time_ms, media_duration_ms, watch_percentage, replay_count, loop_count,
@@ -97,7 +109,7 @@ func (r *ViewRepository) GetRecentViewByUserAndContent(ctx context.Context, user
 	cutoff := time.Now().Add(-sessionWindow)
 
 	var view models.ContentView
-	if err := r.db.GetContext(ctx, &view, query, userID, contentID, cutoff); err != nil {
+	if err := exec.GetContext(ctx, &view, query, userID, contentID, cutoff); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -124,6 +136,10 @@ func (r *ViewRepository) UpdateProgress(ctx context.Context, viewID uuid.UUID, w
 
 // Complete marks a view session as completed
 func (r *ViewRepository) Complete(ctx context.Context, viewID uuid.UUID, watchTimeMs int32, watchPercentage float32, replayCount, loopCount int32, exitReason string) error {
+	return r.CompleteTx(ctx, r.db, viewID, watchTimeMs, watchPercentage, replayCount, loopCount, exitReason)
+}
+
+func (r *ViewRepository) CompleteTx(ctx context.Context, exec dbExecutor, viewID uuid.UUID, watchTimeMs int32, watchPercentage float32, replayCount, loopCount int32, exitReason string) error {
 	now := time.Now()
 	query := `
 		UPDATE content_views SET
@@ -136,7 +152,7 @@ func (r *ViewRepository) Complete(ctx context.Context, viewID uuid.UUID, watchTi
 		WHERE id = $1
 	`
 
-	_, err := r.db.ExecContext(ctx, query, viewID, watchTimeMs, watchPercentage, replayCount, loopCount, exitReason, now)
+	_, err := exec.ExecContext(ctx, query, viewID, watchTimeMs, watchPercentage, replayCount, loopCount, exitReason, now)
 	return err
 }
 

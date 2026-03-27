@@ -30,6 +30,10 @@ func NewCommentRepository(db *sqlx.DB) *CommentRepository {
 
 // Create inserts a new comment
 func (r *CommentRepository) Create(ctx context.Context, comment *models.Comment) error {
+	return r.CreateTx(ctx, r.db, comment)
+}
+
+func (r *CommentRepository) CreateTx(ctx context.Context, exec dbExecutor, comment *models.Comment) error {
 	if comment.ID == uuid.Nil {
 		comment.ID = uuid.New()
 	}
@@ -42,7 +46,7 @@ func (r *CommentRepository) Create(ctx context.Context, comment *models.Comment)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := exec.ExecContext(ctx, query,
 		comment.ID, comment.ContentID, comment.UserID, comment.ParentID,
 		comment.Content, comment.CreatedAt, comment.UpdatedAt,
 	)
@@ -74,8 +78,12 @@ func (r *CommentRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.
 
 // Update updates a comment's content
 func (r *CommentRepository) Update(ctx context.Context, id uuid.UUID, content string) error {
+	return r.UpdateTx(ctx, r.db, id, content)
+}
+
+func (r *CommentRepository) UpdateTx(ctx context.Context, exec dbExecutor, id uuid.UUID, content string) error {
 	query := `UPDATE comments SET content = $2, updated_at = $3 WHERE id = $1 AND is_deleted = FALSE`
-	_, err := r.db.ExecContext(ctx, query, id, content, time.Now())
+	_, err := exec.ExecContext(ctx, query, id, content, time.Now())
 	return err
 }
 
@@ -164,13 +172,17 @@ func (r *CommentRepository) GetCommentReplies(ctx context.Context, commentID uui
 
 // GetContentCommentCount returns the comment count for a video
 func (r *CommentRepository) GetContentCommentCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	return r.GetContentCommentCountTx(ctx, r.db, contentID)
+}
+
+func (r *CommentRepository) GetContentCommentCountTx(ctx context.Context, exec dbExecutor, contentID uuid.UUID) (int64, error) {
 	query := fmt.Sprintf(
 		`SELECT COUNT(*) FROM comments c WHERE c.content_id = $1 AND %s`,
 		visibleCommentPredicate,
 	)
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
+	if err := exec.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get comment count: %w", err)
 	}
 
@@ -261,9 +273,19 @@ func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commen
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to begin delete transaction: %w", err)
 	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
+	return r.DeleteAndReconcileCountsTx(ctx, tx, commentID, contentID, true)
+}
+
+func (r *CommentRepository) DeleteAndReconcileCountsTx(ctx context.Context, tx *sqlx.Tx, commentID, contentID uuid.UUID, commit bool) (int64, int64, error) {
+	if tx == nil {
+		return 0, 0, fmt.Errorf("transaction is required")
+	}
+	var err error
+	if commit {
+		defer func() {
+			_ = tx.Rollback()
+		}()
+	}
 
 	// Serialize per-video comment mutations inside this transaction.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, contentID.String()); err != nil {
@@ -361,8 +383,10 @@ func (r *CommentRepository) DeleteAndReconcileCounts(ctx context.Context, commen
 		return 0, 0, fmt.Errorf("failed to get post-delete count: %w", err)
 	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("failed to commit delete transaction: %w", err)
+	if commit {
+		if err := tx.Commit(); err != nil {
+			return 0, 0, fmt.Errorf("failed to commit delete transaction: %w", err)
+		}
 	}
 
 	return afterCount, afterCount - beforeCount, nil

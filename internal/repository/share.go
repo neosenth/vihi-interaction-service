@@ -23,6 +23,10 @@ func NewShareRepository(db *sqlx.DB) *ShareRepository {
 
 // Create inserts a new share record
 func (r *ShareRepository) Create(ctx context.Context, share *models.ContentShare) error {
+	return r.CreateTx(ctx, r.db, share)
+}
+
+func (r *ShareRepository) CreateTx(ctx context.Context, exec dbExecutor, share *models.ContentShare) error {
 	if share.ID == uuid.Nil {
 		share.ID = uuid.New()
 	}
@@ -33,7 +37,7 @@ func (r *ShareRepository) Create(ctx context.Context, share *models.ContentShare
 		VALUES ($1, $2, $3, $4, $5, $6)
 	`
 
-	_, err := r.db.ExecContext(ctx, query,
+	_, err := exec.ExecContext(ctx, query,
 		share.ID, share.UserID, share.ContentID, share.Platform, share.RecipientUserID, share.CreatedAt,
 	)
 	if err != nil {
@@ -45,10 +49,14 @@ func (r *ShareRepository) Create(ctx context.Context, share *models.ContentShare
 
 // GetContentShareCount returns the total share count for a video
 func (r *ShareRepository) GetContentShareCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
+	return r.GetContentShareCountTx(ctx, r.db, contentID)
+}
+
+func (r *ShareRepository) GetContentShareCountTx(ctx context.Context, exec dbExecutor, contentID uuid.UUID) (int64, error) {
 	query := `SELECT COUNT(*) FROM content_shares WHERE content_id = $1`
 
 	var count int64
-	if err := r.db.GetContext(ctx, &count, query, contentID); err != nil {
+	if err := exec.GetContext(ctx, &count, query, contentID); err != nil {
 		return 0, fmt.Errorf("failed to get share count: %w", err)
 	}
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
 
 	"vihi-interaction-service/internal/client"
@@ -59,6 +61,7 @@ func DefaultConfig() Config {
 
 // InteractionService handles all interaction business logic
 type InteractionService struct {
+	db              *sqlx.DB
 	config          Config
 	redis           *redis.Client
 	natsPublisher   *natspkg.Publisher
@@ -72,6 +75,8 @@ type InteractionService struct {
 	bookmarkRepo *repository.BookmarkRepository
 	viewRepo     *repository.ViewRepository
 	eventRepo    *repository.EventRepository
+	eventLogRepo *repository.InteractionEventLogRepository
+	outboxRepo   *repository.InteractionOutboxRepository
 	reportRepo   *repository.ReportRepository
 	statsRepo    *repository.StatsRepository
 	flagsRepo    *repository.InteractionFlagsRepository
@@ -79,6 +84,7 @@ type InteractionService struct {
 
 // NewInteractionService creates a new interaction service
 func NewInteractionService(
+	db *sqlx.DB,
 	config Config,
 	redis *redis.Client,
 	natsPublisher *natspkg.Publisher,
@@ -88,11 +94,14 @@ func NewInteractionService(
 	bookmarkRepo *repository.BookmarkRepository,
 	viewRepo *repository.ViewRepository,
 	eventRepo *repository.EventRepository,
+	eventLogRepo *repository.InteractionEventLogRepository,
+	outboxRepo *repository.InteractionOutboxRepository,
 	reportRepo *repository.ReportRepository,
 	statsRepo *repository.StatsRepository,
 	flagsRepo *repository.InteractionFlagsRepository,
 ) *InteractionService {
 	return &InteractionService{
+		db:            db,
 		config:        config,
 		redis:         redis,
 		natsPublisher: natsPublisher,
@@ -102,6 +111,8 @@ func NewInteractionService(
 		bookmarkRepo:  bookmarkRepo,
 		viewRepo:      viewRepo,
 		eventRepo:     eventRepo,
+		eventLogRepo:  eventLogRepo,
+		outboxRepo:    outboxRepo,
 		reportRepo:    reportRepo,
 		statsRepo:     statsRepo,
 		flagsRepo:     flagsRepo,
@@ -116,38 +127,9 @@ func (s *InteractionService) SetBlockResolver(resolver blockStatusResolver) {
 	s.blockResolver = resolver
 }
 
-// SetContentClient registers InternalContentService for enriching NATS events with canonical thumbnails.
+// SetContentClient registers InternalContentService for canonical content ownership lookups.
 func (s *InteractionService) SetContentClient(c *client.ContentClient) {
 	s.contentClient = c
-}
-
-// contentThumbnailURLForEvent resolves a canonical hero thumbnail URL for notification payloads (best-effort).
-func (s *InteractionService) contentThumbnailURLForEvent(ctx context.Context, contentID uuid.UUID) string {
-	if s.contentClient == nil {
-		return ""
-	}
-	u, err := s.contentClient.ThumbnailURL(ctx, contentID.String())
-	if err != nil {
-		slog.Debug("content thumbnail lookup for interaction event", "content_id", contentID, "error", err)
-		return ""
-	}
-	return u
-}
-
-func (s *InteractionService) resolveActorMetadata(ctx context.Context, userID uuid.UUID) (displayName string, username string, avatarURL string) {
-	resolver, ok := s.mentionResolver.(userSummaryResolver)
-	if !ok || resolver == nil {
-		return "", "", ""
-	}
-	users, err := resolver.BatchGetUserSummaries(ctx, []uuid.UUID{userID})
-	if err != nil {
-		return "", "", ""
-	}
-	summary := users[userID]
-	if summary == nil {
-		return "", "", ""
-	}
-	return strings.TrimSpace(summary.DisplayName), strings.TrimSpace(summary.Username), strings.TrimSpace(summary.AvatarURL)
 }
 
 func (s *InteractionService) resolveContentCreatorID(ctx context.Context, contentID uuid.UUID) (uuid.UUID, error) {
@@ -200,106 +182,97 @@ func (s *InteractionService) ensureContentInteractionAllowed(ctx context.Context
 
 // LikeVideo likes a video (toggle behavior)
 func (s *InteractionService) LikeVideo(ctx context.Context, userID, contentID uuid.UUID) (bool, int64, error) {
-	// Check if already liked
-	isLiked, err := s.likeRepo.IsContentLiked(ctx, userID, contentID)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, 0, fmt.Errorf("begin like transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	isLiked, err := s.likeRepo.IsContentLikedTx(ctx, tx, userID, contentID)
 	if err != nil {
 		return false, 0, fmt.Errorf("failed to check like status: %w", err)
 	}
 
-	var newIsLiked bool
+	var ownerID uuid.UUID
+	newIsLiked := false
 	if isLiked {
-		// Unlike
-		if err := s.likeRepo.DeleteContentLike(ctx, userID, contentID); err != nil {
-			return false, 0, fmt.Errorf("failed to unlike video: %w", err)
+		if err := s.likeRepo.DeleteContentLikeTx(ctx, tx, userID, contentID); err != nil {
+			return false, 0, fmt.Errorf("failed to unlike content: %w", err)
 		}
-		newIsLiked = false
 	} else {
-		if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+		ownerID, err = s.resolveInteractionOwner(ctx, userID, contentID)
+		if err != nil {
 			return false, 0, err
 		}
-		// Rate limit: new likes only
 		if err := s.checkLikeRateLimit(ctx, userID); err != nil {
 			return false, 0, err
 		}
-		// Like
-		if _, err := s.likeRepo.CreateContentLike(ctx, userID, contentID); err != nil {
-			return false, 0, fmt.Errorf("failed to like video: %w", err)
+		if _, err := s.likeRepo.CreateContentLikeTx(ctx, tx, userID, contentID); err != nil {
+			return false, 0, fmt.Errorf("failed to like content: %w", err)
 		}
 		newIsLiked = true
 	}
 
+	count, err := s.likeRepo.GetContentLikeCountTx(ctx, tx, contentID)
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to count likes: %w", err)
+	}
+
+	if newIsLiked || isLiked {
+		eventType := natspkg.EventTypeLikeCreated
+		if !newIsLiked {
+			eventType = natspkg.EventTypeLikeDeleted
+		}
+		if _, err := s.enqueueOutboxEventTx(ctx, tx, eventType, contentID, uuidPtr(userID), nil, interactionLikePayload{
+			EventType: eventType,
+			UserID:    userID.String(),
+			ContentID: contentID.String(),
+			OwnerID:   ownerID.String(),
+			IsLiked:   newIsLiked,
+			LikeCount: count,
+		}); err != nil {
+			return false, 0, fmt.Errorf("enqueue like event: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, 0, fmt.Errorf("commit like transaction: %w", err)
+	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetLiked(ctx, userID, contentID, newIsLiked)
+		_ = s.flagsRepo.SetLiked(context.Background(), userID, contentID, newIsLiked)
 	}
-
-	// Get updated count
-	count, _ := s.likeRepo.GetContentLikeCount(ctx, contentID)
-
-	// Publish event (if NATS is configured)
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
-		go func() {
-			event := natspkg.LikeEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeLikeCreated,
-					UserID:    userID.String(),
-					ContentID: contentID.String(),
-				},
-				IsLiked:      newIsLiked,
-				LikeCount:    count,
-				DisplayName:  displayName,
-				Username:     username,
-				AvatarURL:    avatarURL,
-				ThumbnailURL: thumbURL,
-			}
-			if !newIsLiked {
-				event.EventType = natspkg.EventTypeLikeDeleted
-			}
-			if err := s.natsPublisher.PublishLikeEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish like event", "error", err)
-			}
-		}()
-	}
-
 	return newIsLiked, count, nil
 }
 
 // UnlikeVideo explicitly unlikes a video
 func (s *InteractionService) UnlikeVideo(ctx context.Context, userID, contentID uuid.UUID) (int64, error) {
-	if err := s.likeRepo.DeleteContentLike(ctx, userID, contentID); err != nil {
-		return 0, fmt.Errorf("failed to unlike video: %w", err)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin unlike transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.likeRepo.DeleteContentLikeTx(ctx, tx, userID, contentID); err != nil {
+		return 0, fmt.Errorf("failed to unlike content: %w", err)
+	}
+	count, err := s.likeRepo.GetContentLikeCountTx(ctx, tx, contentID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count likes: %w", err)
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeLikeDeleted, contentID, uuidPtr(userID), nil, interactionLikePayload{
+		EventType: natspkg.EventTypeLikeDeleted,
+		UserID:    userID.String(),
+		ContentID: contentID.String(),
+		IsLiked:   false,
+		LikeCount: count,
+	}); err != nil {
+		return 0, fmt.Errorf("enqueue unlike event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit unlike transaction: %w", err)
 	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetLiked(ctx, userID, contentID, false)
+		_ = s.flagsRepo.SetLiked(context.Background(), userID, contentID, false)
 	}
-
-	count, _ := s.likeRepo.GetContentLikeCount(ctx, contentID)
-
-	// Publish event (if NATS is configured)
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
-		go func() {
-			event := natspkg.LikeEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeLikeDeleted,
-					UserID:    userID.String(),
-					ContentID: contentID.String(),
-				},
-				IsLiked:      false,
-				LikeCount:    count,
-				DisplayName:  displayName,
-				Username:     username,
-				AvatarURL:    avatarURL,
-				ThumbnailURL: thumbURL,
-			}
-			if err := s.natsPublisher.PublishLikeEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish unlike event", "error", err)
-			}
-		}()
-	}
-
 	return count, nil
 }
 
@@ -324,7 +297,8 @@ func (s *InteractionService) GetUserLikes(ctx context.Context, userID uuid.UUID,
 
 // CreateComment creates a new comment
 func (s *InteractionService) CreateComment(ctx context.Context, userID, contentID uuid.UUID, content string, parentID *uuid.UUID) (*models.Comment, error) {
-	if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+	ownerID, err := s.resolveInteractionOwner(ctx, userID, contentID)
+	if err != nil {
 		return nil, err
 	}
 	if err := s.checkCommentRateLimit(ctx, userID); err != nil {
@@ -361,62 +335,57 @@ func (s *InteractionService) CreateComment(ctx context.Context, userID, contentI
 		Content:   content,
 	}
 
-	if err := s.commentRepo.Create(ctx, comment); err != nil {
+	mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin comment transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.commentRepo.CreateTx(ctx, tx, comment); err != nil {
 		return nil, fmt.Errorf("failed to create comment: %w", err)
 	}
+	count, err := s.commentRepo.GetContentCommentCountTx(ctx, tx, contentID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count comments: %w", err)
+	}
+	basePayload := interactionCommentPayload{
+		EventType:        natspkg.EventTypeCommentCreated,
+		UserID:           userID.String(),
+		ContentID:        contentID.String(),
+		CommentID:        comment.ID.String(),
+		OwnerID:          ownerID.String(),
+		ParentUserID:     parentUserID,
+		Content:          content,
+		CommentCount:     count,
+		CountDelta:       1,
+		MentionedUserIDs: mentionedUserIDs,
+	}
+	if parentID != nil {
+		basePayload.ParentID = parentID.String()
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeCommentCreated, contentID, uuidPtr(userID), uuidPtr(comment.ID), basePayload); err != nil {
+		return nil, fmt.Errorf("enqueue comment event: %w", err)
+	}
+	if parentID != nil {
+		replyPayload := basePayload
+		replyPayload.EventType = natspkg.EventTypeReplyCreated
+		if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeReplyCreated, contentID, uuidPtr(userID), uuidPtr(comment.ID), replyPayload); err != nil {
+			return nil, fmt.Errorf("enqueue reply event: %w", err)
+		}
+	}
+	if len(mentionedUserIDs) > 0 {
+		mentionPayload := basePayload
+		mentionPayload.EventType = natspkg.EventTypeMentionCreated
+		if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeMentionCreated, contentID, uuidPtr(userID), uuidPtr(comment.ID), mentionPayload); err != nil {
+			return nil, fmt.Errorf("enqueue mention event: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit comment transaction: %w", err)
+	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetCommented(ctx, userID, contentID, true)
+		_ = s.flagsRepo.SetCommented(context.Background(), userID, contentID, true)
 	}
-
-	// Get comment count for event
-	count, _ := s.commentRepo.GetContentCommentCount(ctx, contentID)
-
-	// Publish event (if NATS is configured)
-	if s.natsPublisher != nil {
-		mentionedUserIDs := s.resolveMentionedUserIDs(ctx, content, userID)
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
-		go func() {
-			event := natspkg.CommentEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeCommentCreated,
-					UserID:    userID.String(),
-					ContentID: contentID.String(),
-				},
-				CommentID:        comment.ID.String(),
-				Content:          content,
-				CommentCount:     count,
-				CountDelta:       1,
-				ParentUserID:     parentUserID,
-				MentionedUserIDs: mentionedUserIDs,
-				DisplayName:      displayName,
-				Username:         username,
-				AvatarURL:        avatarURL,
-				ThumbnailURL:     thumbURL,
-			}
-			if parentID != nil {
-				event.ParentID = parentID.String()
-			}
-			if err := s.natsPublisher.PublishCommentEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish comment event", "error", err)
-			}
-			if parentID != nil {
-				replyEvent := event
-				replyEvent.BaseEvent.EventType = natspkg.EventTypeReplyCreated
-				if err := s.natsPublisher.PublishCommentEvent(context.Background(), replyEvent); err != nil {
-					slog.Error("Failed to publish reply event", "error", err)
-				}
-			}
-			if len(mentionedUserIDs) > 0 {
-				mentionEvent := event
-				mentionEvent.BaseEvent.EventType = natspkg.EventTypeMentionCreated
-				if err := s.natsPublisher.PublishCommentEvent(context.Background(), mentionEvent); err != nil {
-					slog.Error("Failed to publish mention event", "error", err)
-				}
-			}
-		}()
-	}
-
 	return comment, nil
 }
 
@@ -508,33 +477,27 @@ func (s *InteractionService) UpdateComment(ctx context.Context, userID, commentI
 
 	// Sanitize and update
 	content = SanitizeCommentContent(content)
-	if err := s.commentRepo.Update(ctx, commentID, content); err != nil {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin comment update transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.commentRepo.UpdateTx(ctx, tx, commentID, content); err != nil {
 		return nil, fmt.Errorf("failed to update comment: %w", err)
 	}
-
-	comment.Content = content
-
-	// Publish event (if NATS is configured)
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		go func() {
-			event := natspkg.CommentEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeCommentUpdated,
-					UserID:    userID.String(),
-					ContentID: comment.ContentID.String(),
-				},
-				CommentID:   commentID.String(),
-				DisplayName: displayName,
-				Username:    username,
-				AvatarURL:   avatarURL,
-			}
-			if err := s.natsPublisher.PublishCommentEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish comment update event", "error", err)
-			}
-		}()
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeCommentUpdated, comment.ContentID, uuidPtr(userID), uuidPtr(commentID), interactionCommentPayload{
+		EventType: natspkg.EventTypeCommentUpdated,
+		UserID:    userID.String(),
+		ContentID: comment.ContentID.String(),
+		CommentID: commentID.String(),
+		Content:   content,
+	}); err != nil {
+		return nil, fmt.Errorf("enqueue comment update event: %w", err)
 	}
-
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit comment update transaction: %w", err)
+	}
+	comment.Content = content
 	return comment, nil
 }
 
@@ -558,42 +521,34 @@ func (s *InteractionService) DeleteComment(ctx context.Context, userID, commentI
 		return 0, 0, errutil.ErrCommentDeleted
 	}
 
-	afterCount, countDelta, err := s.commentRepo.DeleteAndReconcileCounts(ctx, commentID, comment.ContentID)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("begin comment delete transaction: %w", err)
+	}
+	defer tx.Rollback()
+	afterCount, countDelta, err := s.commentRepo.DeleteAndReconcileCountsTx(ctx, tx, commentID, comment.ContentID, false)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to delete/reconcile comment counts: %w", err)
 	}
-
-	// If user has no other non-deleted comments on this video, clear is_commented flag
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeCommentDeleted, comment.ContentID, uuidPtr(userID), uuidPtr(commentID), interactionCommentPayload{
+		EventType:    natspkg.EventTypeCommentDeleted,
+		UserID:       userID.String(),
+		ContentID:    comment.ContentID.String(),
+		CommentID:    commentID.String(),
+		CommentCount: afterCount,
+		CountDelta:   countDelta,
+	}); err != nil {
+		return 0, 0, fmt.Errorf("enqueue comment delete event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("commit comment delete transaction: %w", err)
+	}
 	if s.flagsRepo != nil {
 		hasOther, _ := s.commentRepo.HasUserCommented(ctx, userID, comment.ContentID)
 		if !hasOther {
-			_ = s.flagsRepo.SetCommented(ctx, userID, comment.ContentID, false)
+			_ = s.flagsRepo.SetCommented(context.Background(), userID, comment.ContentID, false)
 		}
 	}
-
-	// Publish event (if NATS is configured)
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		go func() {
-			event := natspkg.CommentEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeCommentDeleted,
-					UserID:    userID.String(),
-					ContentID: comment.ContentID.String(),
-				},
-				CommentID:    commentID.String(),
-				CommentCount: afterCount,
-				CountDelta:   countDelta,
-				DisplayName:  displayName,
-				Username:     username,
-				AvatarURL:    avatarURL,
-			}
-			if err := s.natsPublisher.PublishCommentEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish comment delete event", "error", err)
-			}
-		}()
-	}
-
 	return afterCount, countDelta, nil
 }
 
@@ -672,7 +627,8 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, contentID u
 	if err := ValidateSharePlatform(platform); err != nil {
 		return 0, err
 	}
-	if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+	ownerID, err := s.resolveInteractionOwner(ctx, userID, contentID)
+	if err != nil {
 		return 0, err
 	}
 	if recipientUserID != nil {
@@ -688,39 +644,35 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, contentID u
 		RecipientUserID: recipientUserID,
 	}
 
-	if err := s.shareRepo.Create(ctx, share); err != nil {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin share transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.shareRepo.CreateTx(ctx, tx, share); err != nil {
 		return 0, fmt.Errorf("failed to create share: %w", err)
 	}
-
-	count, _ := s.shareRepo.GetContentShareCount(ctx, contentID)
-
-	// Publish event (if NATS is configured)
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
-		go func() {
-			event := natspkg.ShareEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeShareCreated,
-					UserID:    userID.String(),
-					ContentID: contentID.String(),
-				},
-				Platform:     platform,
-				ShareCount:   count,
-				DisplayName:  displayName,
-				Username:     username,
-				AvatarURL:    avatarURL,
-				ThumbnailURL: thumbURL,
-			}
-			if recipientUserID != nil {
-				event.RecipientID = recipientUserID.String()
-			}
-			if err := s.natsPublisher.PublishShareEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish share event", "error", err)
-			}
-		}()
+	count, err := s.shareRepo.GetContentShareCountTx(ctx, tx, contentID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count shares: %w", err)
 	}
-
+	payload := interactionSharePayload{
+		EventType: natspkg.EventTypeShareCreated,
+		UserID:    userID.String(),
+		ContentID: contentID.String(),
+		OwnerID:   ownerID.String(),
+		Platform:  platform,
+		ShareCount: count,
+	}
+	if recipientUserID != nil {
+		payload.RecipientID = recipientUserID.String()
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeShareCreated, contentID, uuidPtr(userID), nil, payload); err != nil {
+		return 0, fmt.Errorf("enqueue share event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit share transaction: %w", err)
+	}
 	return count, nil
 }
 
@@ -733,104 +685,91 @@ func (s *InteractionService) GetContentShares(ctx context.Context, contentID uui
 
 // BookmarkVideo bookmarks a video (toggle behavior)
 func (s *InteractionService) BookmarkVideo(ctx context.Context, userID, contentID uuid.UUID, collectionID *uuid.UUID) (bool, int64, error) {
-	// Check if already bookmarked
-	isBookmarked, err := s.bookmarkRepo.IsBookmarked(ctx, userID, contentID)
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, 0, fmt.Errorf("begin bookmark transaction: %w", err)
+	}
+	defer tx.Rollback()
+	isBookmarked, err := s.bookmarkRepo.IsBookmarkedTx(ctx, tx, userID, contentID)
 	if err != nil {
 		return false, 0, fmt.Errorf("failed to check bookmark status: %w", err)
 	}
 
 	var newIsBookmarked bool
 	if isBookmarked {
-		// Remove bookmark
-		if err := s.bookmarkRepo.Delete(ctx, userID, contentID); err != nil {
+		if err := s.bookmarkRepo.DeleteTx(ctx, tx, userID, contentID); err != nil {
 			return false, 0, fmt.Errorf("failed to remove bookmark: %w", err)
 		}
 		newIsBookmarked = false
 	} else {
-		if err := s.ensureContentInteractionAllowed(ctx, userID, contentID); err != nil {
+		if _, err := s.resolveInteractionOwner(ctx, userID, contentID); err != nil {
 			return false, 0, err
 		}
-		// Add bookmark
 		bookmark := &models.Bookmark{
 			UserID:       userID,
 			ContentID:    contentID,
 			CollectionID: collectionID,
 		}
-		if err := s.bookmarkRepo.Create(ctx, bookmark); err != nil {
+		if err := s.bookmarkRepo.CreateTx(ctx, tx, bookmark); err != nil {
 			return false, 0, fmt.Errorf("failed to create bookmark: %w", err)
 		}
 		newIsBookmarked = true
 	}
-
+	count, err := s.bookmarkRepo.GetContentBookmarkCountTx(ctx, tx, contentID)
+	if err != nil {
+		return false, 0, fmt.Errorf("failed to count bookmarks: %w", err)
+	}
+	eventType := natspkg.EventTypeBookmarkCreated
+	if !newIsBookmarked {
+		eventType = natspkg.EventTypeBookmarkDeleted
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, eventType, contentID, uuidPtr(userID), nil, interactionBookmarkPayload{
+		EventType:     eventType,
+		UserID:        userID.String(),
+		ContentID:     contentID.String(),
+		IsBookmarked:  newIsBookmarked,
+		BookmarkCount: count,
+	}); err != nil {
+		return false, 0, fmt.Errorf("enqueue bookmark event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, 0, fmt.Errorf("commit bookmark transaction: %w", err)
+	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetBookmarked(ctx, userID, contentID, newIsBookmarked)
+		_ = s.flagsRepo.SetBookmarked(context.Background(), userID, contentID, newIsBookmarked)
 	}
-	count, _ := s.bookmarkRepo.GetContentBookmarkCount(ctx, contentID)
-
-	// Publish bookmark events so downstream projections can stay in sync.
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
-		go func() {
-			event := natspkg.BookmarkEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeBookmarkCreated,
-					UserID:    userID.String(),
-					ContentID: contentID.String(),
-				},
-				IsBookmarked:  newIsBookmarked,
-				BookmarkCount: count,
-				DisplayName:   displayName,
-				Username:      username,
-				AvatarURL:     avatarURL,
-				ThumbnailURL:  thumbURL,
-			}
-			if !newIsBookmarked {
-				event.EventType = natspkg.EventTypeBookmarkDeleted
-			}
-			if err := s.natsPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish bookmark event", "error", err)
-			}
-		}()
-	}
-
 	return newIsBookmarked, count, nil
 }
 
 // RemoveBookmark removes a bookmark
 func (s *InteractionService) RemoveBookmark(ctx context.Context, userID, contentID uuid.UUID) (int64, error) {
-	if err := s.bookmarkRepo.Delete(ctx, userID, contentID); err != nil {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin remove bookmark transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := s.bookmarkRepo.DeleteTx(ctx, tx, userID, contentID); err != nil {
 		return 0, fmt.Errorf("failed to remove bookmark: %w", err)
 	}
+	count, err := s.bookmarkRepo.GetContentBookmarkCountTx(ctx, tx, contentID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count bookmarks: %w", err)
+	}
+	if _, err := s.enqueueOutboxEventTx(ctx, tx, natspkg.EventTypeBookmarkDeleted, contentID, uuidPtr(userID), nil, interactionBookmarkPayload{
+		EventType:     natspkg.EventTypeBookmarkDeleted,
+		UserID:        userID.String(),
+		ContentID:     contentID.String(),
+		IsBookmarked:  false,
+		BookmarkCount: count,
+	}); err != nil {
+		return 0, fmt.Errorf("enqueue remove bookmark event: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit remove bookmark transaction: %w", err)
+	}
 	if s.flagsRepo != nil {
-		_ = s.flagsRepo.SetBookmarked(ctx, userID, contentID, false)
+		_ = s.flagsRepo.SetBookmarked(context.Background(), userID, contentID, false)
 	}
-	count, _ := s.bookmarkRepo.GetContentBookmarkCount(ctx, contentID)
-
-	// Keep projection consumers consistent for explicit remove calls.
-	if s.natsPublisher != nil {
-		displayName, username, avatarURL := s.resolveActorMetadata(ctx, userID)
-		thumbURL := s.contentThumbnailURLForEvent(ctx, contentID)
-		go func() {
-			event := natspkg.BookmarkEvent{
-				BaseEvent: natspkg.BaseEvent{
-					EventType: natspkg.EventTypeBookmarkDeleted,
-					UserID:    userID.String(),
-					ContentID: contentID.String(),
-				},
-				IsBookmarked:  false,
-				BookmarkCount: count,
-				DisplayName:   displayName,
-				Username:      username,
-				AvatarURL:     avatarURL,
-				ThumbnailURL:  thumbURL,
-			}
-			if err := s.natsPublisher.PublishBookmarkEvent(context.Background(), event); err != nil {
-				slog.Error("Failed to publish remove bookmark event", "error", err)
-			}
-		}()
-	}
-
 	return count, nil
 }
 
@@ -957,13 +896,20 @@ func (s *InteractionService) checkLikeRateLimit(ctx context.Context, userID uuid
 	if s.config.LikeRateLimit <= 0 {
 		return nil
 	}
+	if s.redis == nil {
+		slog.Warn("like rate limit skipped because redis is unavailable", "user_id", userID)
+		return nil
+	}
 	key := fmt.Sprintf("%s:ratelimit:like:%s", s.config.RedisKeyPrefix, userID.String())
 	n, err := s.redis.Incr(ctx, key).Result()
 	if err != nil {
-		return nil // allow on Redis failure to avoid blocking
+		slog.Warn("like rate limit skipped because redis increment failed", "user_id", userID, "error", err)
+		return nil // allow on Redis failure to avoid blocking likes
 	}
 	if n == 1 {
-		s.redis.Expire(ctx, key, rateLimitWindow)
+		if err := s.redis.Expire(ctx, key, rateLimitWindow).Err(); err != nil {
+			slog.Warn("failed to set like rate-limit ttl", "user_id", userID, "error", err)
+		}
 	}
 	if n > int64(s.config.LikeRateLimit) {
 		return errutil.ErrRateLimitExceeded
@@ -975,13 +921,24 @@ func (s *InteractionService) checkCommentRateLimit(ctx context.Context, userID u
 	if s.config.CommentRateLimit <= 0 {
 		return nil
 	}
+	if s.redis == nil {
+		slog.Error("comment rate limit unavailable because redis is nil", "user_id", userID)
+		return fmt.Errorf("%w: comment rate limiter unavailable", errutil.ErrInternalError)
+	}
 	key := fmt.Sprintf("%s:ratelimit:comment:%s", s.config.RedisKeyPrefix, userID.String())
 	n, err := s.redis.Incr(ctx, key).Result()
 	if err != nil {
-		return nil
+		slog.Error("comment rate limit check failed", "user_id", userID, "error", err)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		return fmt.Errorf("%w: comment rate limiter unavailable", errutil.ErrInternalError)
 	}
 	if n == 1 {
-		s.redis.Expire(ctx, key, rateLimitWindow)
+		if err := s.redis.Expire(ctx, key, rateLimitWindow).Err(); err != nil {
+			slog.Error("comment rate limit ttl failed", "user_id", userID, "error", err)
+			return fmt.Errorf("%w: comment rate limiter ttl unavailable", errutil.ErrInternalError)
+		}
 	}
 	if n > int64(s.config.CommentRateLimit) {
 		return errutil.ErrRateLimitExceeded
