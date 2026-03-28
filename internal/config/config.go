@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -198,6 +200,9 @@ func (c *Config) validate() error {
 	if c.NATS.SubjectEvents == "" {
 		return fmt.Errorf("NATS_SUBJECT_EVENTS is required")
 	}
+	if err := validateRequiredSetting("NATS_SUBJECT_EVENTS", c.NATS.SubjectEvents); err != nil {
+		return err
+	}
 
 	// Server Configuration
 	if c.Server.Port < 1 || c.Server.Port > 65535 {
@@ -230,11 +235,11 @@ func (c *Config) validate() error {
 	}
 
 	// User Service Configuration
-	if c.UserService.URL == "" {
-		return fmt.Errorf("USER_SERVICE_URL is required")
+	if err := validateUpstreamServiceURL("USER_SERVICE_URL", c.UserService.URL); err != nil {
+		return err
 	}
-	if c.ContentService.URL == "" {
-		return fmt.Errorf("CONTENT_SERVICE_URL is required")
+	if err := validateUpstreamServiceURL("CONTENT_SERVICE_URL", c.ContentService.URL); err != nil {
+		return err
 	}
 
 	return nil
@@ -311,4 +316,42 @@ func getEnvSlice(key string, defaultValue []string) []string {
 		return strings.Split(value, ",")
 	}
 	return defaultValue
+}
+
+func validateRequiredSetting(envKey, value string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s is required", envKey)
+	}
+	if _, inCluster := os.LookupEnv("KUBERNETES_SERVICE_HOST"); inCluster {
+		if explicit, set := os.LookupEnv(envKey); !set || strings.TrimSpace(explicit) == "" {
+			return fmt.Errorf("%s must be explicitly set when running in Kubernetes", envKey)
+		}
+	}
+	return nil
+}
+
+func validateUpstreamServiceURL(envKey, raw string) error {
+	if err := validateRequiredSetting(envKey, raw); err != nil {
+		return err
+	}
+	parsed, err := url.ParseRequestURI(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("%s must be a valid URL: %w", envKey, err)
+	}
+	if _, inCluster := os.LookupEnv("KUBERNETES_SERVICE_HOST"); inCluster && isLoopbackHost(parsed.Hostname()) {
+		return fmt.Errorf("%s cannot use a loopback host when running in Kubernetes", envKey)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
 }
