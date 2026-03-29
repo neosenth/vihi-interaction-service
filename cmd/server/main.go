@@ -212,16 +212,6 @@ func main() {
 				return redisClient.Ping(ctx).Err()
 			}),
 		}
-		if strings.TrimSpace(cfg.UserService.URL) != "" {
-			checks = append(checks, readyCheck("user-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.UserService.URL)
-			}))
-		}
-		if strings.TrimSpace(cfg.ContentService.URL) != "" {
-			checks = append(checks, readyCheck("content-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.ContentService.URL)
-			}))
-		}
 		writeReadiness(w, checks)
 	})
 
