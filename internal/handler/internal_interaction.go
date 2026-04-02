@@ -121,6 +121,44 @@ func (h *InternalInteractionServiceHandler) BatchGetContentInteractionStates(
 	}), nil
 }
 
+// BatchGetContentEngagementStats returns aggregate engagement counts for multiple
+// content items (internal only). Invalid content IDs are skipped so list callers
+// can tolerate partial data issues without failing the entire response.
+func (h *InternalInteractionServiceHandler) BatchGetContentEngagementStats(
+	ctx context.Context,
+	req *connect.Request[interactionv1.BatchGetContentEngagementStatsRequest],
+) (*connect.Response[interactionv1.BatchGetContentEngagementStatsResponse], error) {
+	contentIDs := make([]uuid.UUID, 0, len(req.Msg.GetContentIds()))
+	for _, id := range req.Msg.GetContentIds() {
+		if parsed, err := uuid.Parse(id); err == nil {
+			contentIDs = append(contentIDs, parsed)
+		}
+	}
+
+	stats, err := h.svc.BatchGetContentEngagementStats(ctx, contentIDs)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	protoStats := make(map[string]*interactionv1.ContentEngagementCounts, len(stats))
+	for contentID, stat := range stats {
+		if stat == nil {
+			continue
+		}
+		protoStats[contentID.String()] = &interactionv1.ContentEngagementCounts{
+			ViewCount:     stat.ViewCount,
+			LikeCount:     stat.LikeCount,
+			CommentCount:  stat.CommentCount,
+			ShareCount:    stat.ShareCount,
+			BookmarkCount: stat.BookmarkCount,
+		}
+	}
+
+	return connect.NewResponse(&interactionv1.BatchGetContentEngagementStatsResponse{
+		Stats: protoStats,
+	}), nil
+}
+
 // GetUserBookmarks returns bookmarks for a user (internal only). user_id comes from the request.
 // Called by feed-service for GetBookmarkFeed.
 func (h *InternalInteractionServiceHandler) GetUserBookmarks(

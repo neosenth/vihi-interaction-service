@@ -49,24 +49,24 @@ func (s *InteractionService) TrackContentView(ctx context.Context, input TrackCo
 
 	var existingView *models.ContentView
 
-		if input.UserID != nil {
-			lockKey := fmt.Sprintf("view:%s:%s", input.UserID.String(), input.ContentID.String())
-			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, lockKey); err != nil {
-				return nil, fmt.Errorf("acquire view lock: %w", err)
-			}
+	if input.UserID != nil {
+		lockKey := fmt.Sprintf("view:%s:%s", input.UserID.String(), input.ContentID.String())
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, lockKey); err != nil {
+			return nil, fmt.Errorf("acquire view lock: %w", err)
+		}
 
-			if s.redis != nil {
-				dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
-				viewIDStr, err := s.redis.Get(ctx, dedupeKey).Result()
-				if err == nil && viewIDStr != "" {
-					if viewID, parseErr := uuid.Parse(viewIDStr); parseErr == nil {
-						existingView, _ = s.viewRepo.GetByIDTx(ctx, tx, viewID)
-					}
+		if s.redis != nil {
+			dedupeKey := fmt.Sprintf(viewDedupeKeyFormat, input.UserID.String(), input.ContentID.String())
+			viewIDStr, err := s.redis.Get(ctx, dedupeKey).Result()
+			if err == nil && viewIDStr != "" {
+				if viewID, parseErr := uuid.Parse(viewIDStr); parseErr == nil {
+					existingView, _ = s.viewRepo.GetByIDTx(ctx, tx, viewID)
 				}
 			}
+		}
 
-			if existingView == nil {
-				existingView, _ = s.viewRepo.GetRecentViewByUserAndContentTx(ctx, tx, *input.UserID, input.ContentID, s.config.ViewSessionWindow)
+		if existingView == nil {
+			existingView, _ = s.viewRepo.GetRecentViewByUserAndContentTx(ctx, tx, *input.UserID, input.ContentID, s.config.ViewSessionWindow)
 		}
 	}
 
@@ -352,11 +352,11 @@ func (s *InteractionService) BatchTrackEvents(ctx context.Context, input BatchTr
 			}
 		}
 		payload := interactionBehavioralPayload{
-			EventType:          natspkg.EventTypeBehavioral,
-			ContentID:          event.ContentID.String(),
-			SessionID:          event.SessionID,
-			BehaviorType:       event.EventType,
-			Metadata:           payloadMetadata,
+			EventType:    natspkg.EventTypeBehavioral,
+			ContentID:    event.ContentID.String(),
+			SessionID:    event.SessionID,
+			BehaviorType: event.EventType,
+			Metadata:     payloadMetadata,
 		}
 		if userIDPtr != nil {
 			payload.UserID = userIDPtr.String()
@@ -436,13 +436,17 @@ func (s *InteractionService) BatchGetContentInteractionStates(ctx context.Contex
 // GetContentEngagementStats returns engagement statistics for a video
 func (s *InteractionService) GetContentEngagementStats(ctx context.Context, contentID uuid.UUID) (*models.ContentEngagementStats, error) {
 	// Try to get from stats table first
-	stats, err := s.statsRepo.GetContentEngagementStats(ctx, contentID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get video stats: %w", err)
-	}
+	var stats *models.ContentEngagementStats
+	if s.statsRepo != nil {
+		var err error
+		stats, err = s.statsRepo.GetContentEngagementStats(ctx, contentID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get video stats: %w", err)
+		}
 
-	if stats != nil {
-		return stats, nil
+		if stats != nil {
+			return stats, nil
+		}
 	}
 
 	// Calculate stats on the fly if not cached
@@ -478,9 +482,57 @@ func (s *InteractionService) GetContentEngagementStats(ctx context.Context, cont
 }
 
 // BatchGetContentEngagementStats returns engagement stats for multiple videos (for discovery).
-// Videos not in the stats table are omitted from the map; caller may treat missing as zero counts.
+// Missing stats-table rows are computed on the fly so list callers can recover
+// when projections are delayed or absent.
 func (s *InteractionService) BatchGetContentEngagementStats(ctx context.Context, contentIDs []uuid.UUID) (map[uuid.UUID]*models.ContentEngagementStats, error) {
-	return s.statsRepo.GetContentEngagementStatsBatch(ctx, contentIDs)
+	result := make(map[uuid.UUID]*models.ContentEngagementStats)
+	if len(contentIDs) == 0 {
+		return result, nil
+	}
+
+	uniqueContentIDs := make([]uuid.UUID, 0, len(contentIDs))
+	seen := make(map[uuid.UUID]struct{}, len(contentIDs))
+	for _, contentID := range contentIDs {
+		if contentID == uuid.Nil {
+			continue
+		}
+		if _, exists := seen[contentID]; exists {
+			continue
+		}
+		seen[contentID] = struct{}{}
+		uniqueContentIDs = append(uniqueContentIDs, contentID)
+	}
+
+	if len(uniqueContentIDs) == 0 {
+		return result, nil
+	}
+
+	if s.statsRepo != nil {
+		cached, err := s.statsRepo.GetContentEngagementStatsBatch(ctx, uniqueContentIDs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get video stats batch: %w", err)
+		}
+		for contentID, stats := range cached {
+			if stats != nil {
+				result[contentID] = stats
+			}
+		}
+	}
+
+	for _, contentID := range uniqueContentIDs {
+		if _, exists := result[contentID]; exists {
+			continue
+		}
+		stats, err := s.GetContentEngagementStats(ctx, contentID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to compute engagement stats for %s: %w", contentID, err)
+		}
+		if stats != nil {
+			result[contentID] = stats
+		}
+	}
+
+	return result, nil
 }
 
 // GetUserEngagementProfile returns the engagement profile for a user
