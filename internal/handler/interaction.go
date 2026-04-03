@@ -337,6 +337,9 @@ func (h *InteractionServiceHandler) GetContentComments(
 		if err != nil {
 			return nil, errutil.NewInternalError("failed to resolve blocked users")
 		}
+		if err := h.svc.HydrateCommentLikeState(ctx, viewerID, comments); err != nil {
+			return nil, errutil.NewInternalError("failed to resolve comment likes")
+		}
 		total = int64(len(comments))
 		totalVisibleCount = int64(len(comments))
 	}
@@ -374,6 +377,9 @@ func (h *InteractionServiceHandler) GetCommentReplies(
 		replies, err = h.filterBlockedComments(ctx, viewerID, replies)
 		if err != nil {
 			return nil, errutil.NewInternalError("failed to resolve blocked users")
+		}
+		if err := h.svc.HydrateCommentLikeState(ctx, viewerID, replies); err != nil {
+			return nil, errutil.NewInternalError("failed to resolve comment likes")
 		}
 		total = int64(len(replies))
 	}

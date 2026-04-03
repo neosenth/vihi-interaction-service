@@ -450,6 +450,98 @@ func (suite *CommentServiceTestSuite) TestGetCommentReplies_Success() {
 	}
 }
 
+func (suite *CommentServiceTestSuite) TestHydrateCommentLikeState_ContentComments() {
+	ctx := context.Background()
+
+	likedComment, err := suite.service.CreateComment(
+		ctx,
+		suite.testUserID,
+		suite.testContentID,
+		"Liked comment",
+		nil,
+	)
+	require.NoError(suite.T(), err)
+	unlikedComment, err := suite.service.CreateComment(
+		ctx,
+		suite.testUserID,
+		suite.testContentID,
+		"Unliked comment",
+		nil,
+	)
+	require.NoError(suite.T(), err)
+	_, _, err = suite.service.LikeComment(ctx, suite.anotherUserID, likedComment.ID)
+	require.NoError(suite.T(), err)
+
+	comments, _, err := suite.service.GetContentComments(
+		ctx,
+		suite.testContentID,
+		"newest",
+		20,
+		0,
+	)
+	require.NoError(suite.T(), err)
+
+	err = suite.service.HydrateCommentLikeState(ctx, suite.anotherUserID, comments)
+	require.NoError(suite.T(), err)
+
+	byID := map[uuid.UUID]*models.Comment{}
+	for _, comment := range comments {
+		byID[comment.ID] = comment
+	}
+
+	require.Contains(suite.T(), byID, likedComment.ID)
+	require.Contains(suite.T(), byID, unlikedComment.ID)
+	assert.True(suite.T(), byID[likedComment.ID].IsLiked)
+	assert.False(suite.T(), byID[unlikedComment.ID].IsLiked)
+}
+
+func (suite *CommentServiceTestSuite) TestHydrateCommentLikeState_Replies() {
+	ctx := context.Background()
+
+	parent, err := suite.service.CreateComment(
+		ctx,
+		suite.testUserID,
+		suite.testContentID,
+		"Parent",
+		nil,
+	)
+	require.NoError(suite.T(), err)
+	likedReply, err := suite.service.CreateComment(
+		ctx,
+		suite.testUserID,
+		suite.testContentID,
+		"Liked reply",
+		&parent.ID,
+	)
+	require.NoError(suite.T(), err)
+	unlikedReply, err := suite.service.CreateComment(
+		ctx,
+		suite.testUserID,
+		suite.testContentID,
+		"Unliked reply",
+		&parent.ID,
+	)
+	require.NoError(suite.T(), err)
+	_, _, err = suite.service.LikeComment(ctx, suite.anotherUserID, likedReply.ID)
+	require.NoError(suite.T(), err)
+
+	replies, _, err := suite.service.GetCommentReplies(ctx, parent.ID, 20, 0)
+	require.NoError(suite.T(), err)
+
+	err = suite.service.HydrateCommentLikeState(ctx, suite.anotherUserID, replies)
+	require.NoError(suite.T(), err)
+
+	byID := map[uuid.UUID]*models.Comment{}
+	for _, reply := range replies {
+		byID[reply.ID] = reply
+	}
+
+	require.Contains(suite.T(), byID, likedReply.ID)
+	require.Contains(suite.T(), byID, unlikedReply.ID)
+	assert.True(suite.T(), byID[likedReply.ID].IsLiked)
+	assert.False(suite.T(), byID[unlikedReply.ID].IsLiked)
+}
+
 // TestLikeComment_Success tests liking a comment
 func (suite *CommentServiceTestSuite) TestLikeComment_Success() {
 	ctx := context.Background()

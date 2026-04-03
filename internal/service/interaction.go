@@ -565,6 +565,42 @@ func (s *InteractionService) GetCommentReplies(ctx context.Context, commentID uu
 	return s.commentRepo.GetCommentReplies(ctx, commentID, limit, offset)
 }
 
+// HydrateCommentLikeState stamps viewer-specific like state onto comment models.
+func (s *InteractionService) HydrateCommentLikeState(ctx context.Context, userID uuid.UUID, comments []*models.Comment) error {
+	if userID == uuid.Nil || len(comments) == 0 {
+		return nil
+	}
+
+	commentIDs := make([]uuid.UUID, 0, len(comments))
+	seen := make(map[uuid.UUID]struct{}, len(comments))
+	for _, comment := range comments {
+		if comment == nil || comment.ID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[comment.ID]; ok {
+			continue
+		}
+		seen[comment.ID] = struct{}{}
+		commentIDs = append(commentIDs, comment.ID)
+	}
+	if len(commentIDs) == 0 {
+		return nil
+	}
+
+	likedByCommentID, err := s.likeRepo.BatchCheckCommentLikes(ctx, userID, commentIDs)
+	if err != nil {
+		return fmt.Errorf("failed to batch check comment likes: %w", err)
+	}
+
+	for _, comment := range comments {
+		if comment == nil {
+			continue
+		}
+		comment.IsLiked = likedByCommentID[comment.ID]
+	}
+	return nil
+}
+
 // GetContentCommentCount returns visible comment count (top-level + replies).
 func (s *InteractionService) GetContentCommentCount(ctx context.Context, contentID uuid.UUID) (int64, error) {
 	return s.commentRepo.GetContentCommentCount(ctx, contentID)
@@ -657,11 +693,11 @@ func (s *InteractionService) ShareVideo(ctx context.Context, userID, contentID u
 		return 0, fmt.Errorf("failed to count shares: %w", err)
 	}
 	payload := interactionSharePayload{
-		EventType: natspkg.EventTypeShareCreated,
-		UserID:    userID.String(),
-		ContentID: contentID.String(),
-		OwnerID:   ownerID.String(),
-		Platform:  platform,
+		EventType:  natspkg.EventTypeShareCreated,
+		UserID:     userID.String(),
+		ContentID:  contentID.String(),
+		OwnerID:    ownerID.String(),
+		Platform:   platform,
 		ShareCount: count,
 	}
 	if recipientUserID != nil {
