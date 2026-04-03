@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"connectrpc.com/connect"
 
@@ -28,6 +29,7 @@ func NewAuthInterceptor(cfg *config.Config) connect.UnaryInterceptorFunc {
 	return func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 			procedure := req.Spec().Procedure
+			ctx = withUserIDFromHeaders(ctx, req.Header())
 
 			// Check if this is a public endpoint
 			if IsPublicEndpoint(procedure) {
@@ -63,19 +65,19 @@ func NewAuthInterceptor(cfg *config.Config) connect.UnaryInterceptorFunc {
 				return next(ctx, req)
 			}
 
-			// All other endpoints require user authentication via gateway
-			// Extract user ID from header (set by API gateway after JWT validation)
-			// The gateway validates the JWT token and passes the user ID in X-User-ID header
-			userID := req.Header().Get("X-User-ID")
-
-			// Store in context if present
-			if userID != "" {
-				ctx = context.WithValue(ctx, UserIDContextKey, userID)
-			}
-
+			// All other endpoints require user authentication via gateway.
+			// The user ID, when present, has already been copied from headers.
 			return next(ctx, req)
 		}
 	}
+}
+
+func withUserIDFromHeaders(ctx context.Context, header http.Header) context.Context {
+	userID := header.Get("X-User-ID")
+	if userID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, UserIDContextKey, userID)
 }
 
 // GetUserIDFromContext retrieves the user ID from context
