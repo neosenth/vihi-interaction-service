@@ -924,6 +924,39 @@ func (s *InteractionService) ReportUser(ctx context.Context, userID, reportedUse
 	return report.ID.String(), nil
 }
 
+// ReportRating reports a rating/review.
+func (s *InteractionService) ReportRating(ctx context.Context, userID, ratingID uuid.UUID, reason string, details string) (string, error) {
+	if err := ValidateContentReportReason(reason); err != nil {
+		return "", err
+	}
+
+	details = ValidateReportDetails(details)
+
+	alreadyReported, _ := s.reportRepo.HasUserReported(ctx, userID, string(models.ContentTypeRating), ratingID)
+	if alreadyReported {
+		return "", errutil.ErrAlreadyReported
+	}
+
+	var detailsPtr *string
+	if details != "" {
+		detailsPtr = &details
+	}
+
+	report := &models.Report{
+		ReporterUserID: userID,
+		ContentType:    string(models.ContentTypeRating),
+		ContentID:      ratingID,
+		Reason:         reason,
+		Details:        detailsPtr,
+	}
+
+	if err := s.reportRepo.Create(ctx, report); err != nil {
+		return "", fmt.Errorf("failed to create report: %w", err)
+	}
+
+	return report.ID.String(), nil
+}
+
 // ==================== HELPER METHODS ====================
 
 const rateLimitWindow = 60 * time.Second

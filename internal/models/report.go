@@ -26,6 +26,7 @@ type ContentType string
 const (
 	ContentTypeVideo   ContentType = "video"
 	ContentTypeComment ContentType = "comment"
+	ContentTypeRating  ContentType = "rating"
 	ContentTypeUser    ContentType = "user"
 )
 

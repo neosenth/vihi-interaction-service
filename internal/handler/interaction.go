@@ -731,6 +731,32 @@ func (h *InteractionServiceHandler) ReportUser(
 	return connect.NewResponse(resp), nil
 }
 
+func (h *InteractionServiceHandler) ReportRating(
+	ctx context.Context,
+	req *connect.Request[interactionv1.ReportRatingRequest],
+) (*connect.Response[interactionv1.ReportRatingResponse], error) {
+	userID, err := getUserIDFromContext(ctx)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	ratingID, err := uuid.Parse(req.Msg.GetRatingId())
+	if err != nil {
+		return nil, errutil.NewInvalidArgumentError("invalid rating_id")
+	}
+
+	reason := contentReportReasonToString(req.Msg.GetReason())
+	reportID, err := h.svc.ReportRating(ctx, userID, ratingID, reason, req.Msg.GetDetails())
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	return connect.NewResponse(&interactionv1.ReportRatingResponse{
+		Success:  true,
+		ReportId: reportID,
+	}), nil
+}
+
 // ==================== VIEW TRACKING ====================
 
 func (h *InteractionServiceHandler) TrackContentView(
