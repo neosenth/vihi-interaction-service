@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -874,11 +875,20 @@ func (h *InteractionServiceHandler) TrackContentEvent(
 	if id, err := getUserIDFromContext(ctx); err == nil {
 		userID = &id
 	}
+	var viewID *uuid.UUID
+	if rawViewID := strings.TrimSpace(event.GetViewId()); rawViewID != "" {
+		parsedViewID, err := uuid.Parse(rawViewID)
+		if err != nil {
+			return nil, errutil.NewInvalidArgumentError("invalid view_id")
+		}
+		viewID = &parsedViewID
+	}
 
 	input := service.TrackContentEventInput{
 		ContentID:          contentID,
 		UserID:             userID,
 		SessionID:          req.Msg.GetSessionId(),
+		ViewID:             viewID,
 		EventType:          eventTypeToString(event.GetEventType()),
 		PlaybackPositionMs: event.GetPlaybackPositionMs(),
 		ClientTimestamp:    time.UnixMilli(event.GetTimestamp()),
@@ -904,16 +914,28 @@ func (h *InteractionServiceHandler) BatchTrackEvents(
 	}
 
 	events := make([]service.TrackContentEventInput, 0, len(req.Msg.GetEvents()))
+	preRejected := 0
 	for _, e := range req.Msg.GetEvents() {
 		contentID, err := uuid.Parse(e.GetContentId())
 		if err != nil {
+			preRejected++
 			continue
+		}
+		var viewID *uuid.UUID
+		if rawViewID := strings.TrimSpace(e.GetViewId()); rawViewID != "" {
+			parsedViewID, err := uuid.Parse(rawViewID)
+			if err != nil {
+				preRejected++
+				continue
+			}
+			viewID = &parsedViewID
 		}
 
 		events = append(events, service.TrackContentEventInput{
 			ContentID:          contentID,
 			UserID:             userID,
 			SessionID:          req.Msg.GetSessionId(),
+			ViewID:             viewID,
 			EventType:          eventTypeToString(e.GetEventType()),
 			PlaybackPositionMs: e.GetPlaybackPositionMs(),
 			ClientTimestamp:    time.UnixMilli(e.GetTimestamp()),
@@ -930,6 +952,7 @@ func (h *InteractionServiceHandler) BatchTrackEvents(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
+	rejected += preRejected
 
 	return connect.NewResponse(&interactionv1.BatchTrackEventsResponse{
 		AcceptedCount: int32(accepted),

@@ -92,6 +92,8 @@ func (suite *EventTrackingTestSuite) SetupTest() {
 	// Clean up content_events table
 	_, err := suite.db.Exec("DELETE FROM content_events")
 	require.NoError(suite.T(), err, "Failed to clean content_events table")
+	_, err = suite.db.Exec("DELETE FROM content_views")
+	require.NoError(suite.T(), err, "Failed to clean content_views table")
 }
 
 // TearDownSuite runs once after all tests
@@ -99,6 +101,20 @@ func (suite *EventTrackingTestSuite) TearDownSuite() {
 	if suite.db != nil {
 		suite.db.Close()
 	}
+}
+
+func (suite *EventTrackingTestSuite) createTrackedView(ctx context.Context, sessionID string) uuid.UUID {
+	output, err := suite.service.TrackContentView(ctx, service.TrackContentViewInput{
+		ContentID:  suite.testContentID,
+		UserID:     &suite.testUserID,
+		SessionID:  sessionID,
+		Source:     "event_tracking_test",
+		DeviceType: "ios",
+		AppVersion: "1.0.0",
+	})
+	require.NoError(suite.T(), err)
+	require.NotNil(suite.T(), output)
+	return output.ViewID
 }
 
 // ==================== TRACK CONTENT EVENT TESTS ====================
@@ -141,6 +157,35 @@ func (suite *EventTrackingTestSuite) TestTrackContentEvent_Success() {
 	assert.NotNil(suite.T(), dbEvent.Metadata)
 	assert.Equal(suite.T(), "fyp", dbEvent.Metadata["source"])
 	assert.Equal(suite.T(), "iPhone", dbEvent.Metadata["device"])
+}
+
+func (suite *EventTrackingTestSuite) TestTrackContentEvent_WithViewID() {
+	ctx := context.Background()
+	sessionID := uuid.NewString()
+	viewID := suite.createTrackedView(ctx, sessionID)
+
+	err := suite.service.TrackContentEvent(ctx, service.TrackContentEventInput{
+		ContentID:          suite.testContentID,
+		UserID:             &suite.testUserID,
+		SessionID:          sessionID,
+		ViewID:             &viewID,
+		EventType:          "pause",
+		PlaybackPositionMs: 2200,
+		ClientTimestamp:    time.Now(),
+	})
+
+	assert.NoError(suite.T(), err)
+
+	var dbEvent models.ContentEvent
+	err = suite.db.Get(&dbEvent,
+		"SELECT view_id, event_type, playback_position_ms FROM content_events WHERE session_id = $1 ORDER BY server_timestamp DESC LIMIT 1",
+		sessionID)
+	require.NoError(suite.T(), err)
+	require.NotNil(suite.T(), dbEvent.ViewID)
+	assert.Equal(suite.T(), viewID, *dbEvent.ViewID)
+	assert.Equal(suite.T(), "pause", dbEvent.EventType)
+	require.NotNil(suite.T(), dbEvent.PlaybackPositionMs)
+	assert.Equal(suite.T(), int32(2200), *dbEvent.PlaybackPositionMs)
 }
 
 func (suite *EventTrackingTestSuite) TestTrackContentEvent_AllEventTypes() {
@@ -490,6 +535,46 @@ func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithMetadata() {
 	assert.Equal(suite.T(), "video_overlay", dbEvents[0].Metadata["source"])
 	assert.NotNil(suite.T(), dbEvents[1].Metadata)
 	assert.Equal(suite.T(), "travel", dbEvents[1].Metadata["hashtag"])
+}
+
+func (suite *EventTrackingTestSuite) TestBatchTrackEvents_WithViewID() {
+	ctx := context.Background()
+	sessionID := uuid.NewString()
+	viewID := suite.createTrackedView(ctx, sessionID)
+
+	events := []service.TrackContentEventInput{
+		{
+			ContentID:          suite.testContentID,
+			UserID:             &suite.testUserID,
+			ViewID:             &viewID,
+			EventType:          "pause",
+			PlaybackPositionMs: 1400,
+			ClientTimestamp:    time.Now(),
+		},
+		{
+			ContentID:       suite.testContentID,
+			UserID:          &suite.testUserID,
+			ViewID:          &viewID,
+			EventType:       "resume",
+			ClientTimestamp: time.Now(),
+		},
+	}
+
+	inserted, rejected, err := suite.service.BatchTrackEvents(ctx, service.BatchTrackEventsInput{
+		Events:    events,
+		SessionID: sessionID,
+	})
+
+	assert.NoError(suite.T(), err)
+	assert.Equal(suite.T(), 2, inserted)
+	assert.Equal(suite.T(), 0, rejected)
+
+	var count int
+	err = suite.db.Get(&count,
+		"SELECT COUNT(*) FROM content_events WHERE session_id = $1 AND view_id = $2",
+		sessionID, viewID)
+	require.NoError(suite.T(), err)
+	assert.Equal(suite.T(), 2, count)
 }
 
 // Run the test suite
