@@ -24,7 +24,19 @@ func NewEventRepository(db *sqlx.DB) *EventRepository {
 
 // Create inserts a new event record
 func (r *EventRepository) Create(ctx context.Context, event *models.ContentEvent) error {
-	return r.CreateTx(ctx, r.db, event)
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := r.CreateTx(ctx, tx, event); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
 }
 
 func (r *EventRepository) CreateTx(ctx context.Context, exec dbExecutor, event *models.ContentEvent) error {
