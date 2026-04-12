@@ -75,7 +75,6 @@ func (c *UserClient) BatchGetUserSummaries(ctx context.Context, userIDs []uuid.U
 			Username:    u.Username,
 			DisplayName: displayName,
 			AvatarURL:   u.AvatarUrl,
-			IsVerified:  u.Verified,
 		}
 	}
 	return result, nil

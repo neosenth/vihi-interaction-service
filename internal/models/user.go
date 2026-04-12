@@ -8,5 +8,4 @@ type UserSummary struct {
 	Username    string    `json:"username" db:"username"`
 	DisplayName string    `json:"display_name" db:"display_name"`
 	AvatarURL   string    `json:"avatar_url" db:"avatar_url"`
-	IsVerified  bool      `json:"is_verified" db:"is_verified"`
 }

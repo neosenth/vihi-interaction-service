@@ -1067,7 +1067,6 @@ func userSummaryToProto(s *models.UserSummary) *interactionv1.UserSummary {
 		Username:    s.Username,
 		DisplayName: s.DisplayName,
 		AvatarUrl:   s.AvatarURL,
-		IsVerified:  s.IsVerified,
 	}
 }
 
