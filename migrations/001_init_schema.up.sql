@@ -16,8 +16,15 @@ BEGIN
         CREATE EXTENSION IF NOT EXISTS pgcrypto;
     ELSE
         IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') THEN
-            RAISE NOTICE 'Extension "pgcrypto" not found and user % does not have permissions to create it.', current_user;
+            RAISE EXCEPTION 'Extension "pgcrypto" is required before running interaction init schema as user %.', current_user;
         END IF;
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
+        RAISE EXCEPTION 'timescaledb extension is required before running interaction init schema';
     END IF;
 END $$;
 
@@ -183,7 +190,6 @@ CREATE UNIQUE INDEX idx_content_views_dedupe ON content_views(user_id, content_i
 -- VIDEO EVENTS (Behavioral Tracking)
 -- ============================================================================
 
--- Using partitioning by time for efficient data management
 CREATE TABLE IF NOT EXISTS content_events (
     id UUID DEFAULT gen_random_uuid(),
     content_id UUID NOT NULL,
@@ -200,18 +206,14 @@ CREATE TABLE IF NOT EXISTS content_events (
     metadata JSONB,
     
     PRIMARY KEY (id, server_timestamp)
-) PARTITION BY RANGE (server_timestamp);
+);
 
--- Create partitions for the current month and next few months
--- In production, use pg_partman or a cron job to manage partitions
-CREATE TABLE IF NOT EXISTS content_events_2026_01 PARTITION OF content_events
-    FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
-
-CREATE TABLE IF NOT EXISTS content_events_2026_02 PARTITION OF content_events
-    FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');
-
-CREATE TABLE IF NOT EXISTS content_events_2026_03 PARTITION OF content_events
-    FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
+SELECT create_hypertable(
+    'content_events',
+    'server_timestamp',
+    chunk_time_interval => INTERVAL '7 days',
+    if_not_exists => TRUE
+);
 
 -- Indexes for video events
 CREATE INDEX idx_content_events_content_id ON content_events(content_id, server_timestamp DESC);
@@ -359,3 +361,41 @@ FOR EACH ROW EXECUTE FUNCTION update_comment_reply_count();
 CREATE TRIGGER trigger_update_comment_like_count
 AFTER INSERT OR DELETE ON comment_likes
 FOR EACH ROW EXECUTE FUNCTION update_comment_like_count();
+
+CREATE TABLE IF NOT EXISTS interaction_event_log (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_type VARCHAR(100) NOT NULL,
+    content_id UUID NOT NULL,
+    user_id UUID,
+    aggregate_id UUID,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_interaction_event_log_content_created
+    ON interaction_event_log(content_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_interaction_event_log_event_type_created
+    ON interaction_event_log(event_type, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS interaction_outbox_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    interaction_event_id UUID NOT NULL REFERENCES interaction_event_log(id) ON DELETE CASCADE,
+    subject VARCHAR(255) NOT NULL,
+    message_key VARCHAR(255) NOT NULL,
+    idempotency_key VARCHAR(255) NOT NULL UNIQUE,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    lease_owner VARCHAR(128),
+    lease_expires_at TIMESTAMPTZ,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    dispatched_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_interaction_outbox_pending
+    ON interaction_outbox_events(status, available_at, created_at);
+CREATE INDEX IF NOT EXISTS idx_interaction_outbox_interaction_event
+    ON interaction_outbox_events(interaction_event_id);

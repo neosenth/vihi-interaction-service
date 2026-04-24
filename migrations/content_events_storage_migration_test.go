@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-func TestContentEventsStorageMigrationRequiresTimescaleWithoutFallback(t *testing.T) {
-	path := filepath.Join("003_content_events_storage.up.sql")
+func TestInitSchemaCreatesTimescaleContentEventsWithoutPartitionFallback(t *testing.T) {
+	path := filepath.Join("001_init_schema.up.sql")
 	payload, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("os.ReadFile(%s): %v", path, err)
@@ -16,9 +16,8 @@ func TestContentEventsStorageMigrationRequiresTimescaleWithoutFallback(t *testin
 
 	sql := string(payload)
 	requiredSnippets := []string{
-		`RAISE EXCEPTION 'timescaledb extension is required before running migration 003_content_events_storage'`,
+		`RAISE EXCEPTION 'timescaledb extension is required before running interaction init schema'`,
 		`SELECT create_hypertable(`,
-		`DROP TABLE IF EXISTS content_events CASCADE;`,
 	}
 	for _, snippet := range requiredSnippets {
 		if !strings.Contains(sql, snippet) {
@@ -30,7 +29,6 @@ func TestContentEventsStorageMigrationRequiresTimescaleWithoutFallback(t *testin
 		`content_events_default`,
 		`PARTITION OF content_events DEFAULT`,
 		`) PARTITION BY RANGE (server_timestamp)`,
-		`ELSE`,
 	}
 	for _, snippet := range forbiddenSnippets {
 		if strings.Contains(sql, snippet) {

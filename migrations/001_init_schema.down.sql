@@ -13,15 +13,12 @@ DROP FUNCTION IF EXISTS update_comment_reply_count();
 DROP FUNCTION IF EXISTS update_comment_like_count();
 
 -- Drop tables in reverse dependency order
+DROP TABLE IF EXISTS interaction_outbox_events;
+DROP TABLE IF EXISTS interaction_event_log;
 DROP TABLE IF EXISTS user_content_interaction_flags;
 DROP TABLE IF EXISTS interaction_counters;
 DROP TABLE IF EXISTS user_engagement_profiles;
 DROP TABLE IF EXISTS content_engagement_stats;
-
--- Drop partitions before dropping the parent table
-DROP TABLE IF EXISTS content_events_2026_03;
-DROP TABLE IF EXISTS content_events_2026_02;
-DROP TABLE IF EXISTS content_events_2026_01;
 DROP TABLE IF EXISTS content_events;
 
 DROP TABLE IF EXISTS content_views;
