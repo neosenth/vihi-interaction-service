@@ -56,11 +56,12 @@ type RedisConfig struct {
 
 // NATSConfig holds NATS-related configuration
 type NATSConfig struct {
-	Servers       []string
-	AuthToken     string
-	SubjectEvents string
-	WriteTimeout  time.Duration
-	RequiredAcks  int
+	Servers          []string
+	AuthToken        string
+	SubjectEvents    string
+	UserEventSubject string
+	WriteTimeout     time.Duration
+	RequiredAcks     int
 }
 
 // ServiceConfig holds service-specific configuration
@@ -132,11 +133,12 @@ func Load() (*Config, error) {
 			KeyPrefix:        getEnv("REDIS_KEY_PREFIX", "interaction-service"),
 		},
 		NATS: NATSConfig{
-			Servers:       getEnvSlice("NATS_SERVERS", []string{"nats://localhost:4222"}),
-			AuthToken:     getEnv("NATS_AUTH_TOKEN", ""),
-			SubjectEvents: getEnv("NATS_SUBJECT_EVENTS", "vihi.interaction.engagement.events.v1"),
-			WriteTimeout:  getEnvDuration("NATS_PUBLISH_TIMEOUT", 10*time.Second),
-			RequiredAcks:  getEnvInt("NATS_REQUIRED_ACKS", -1),
+			Servers:          getEnvSlice("NATS_SERVERS", []string{"nats://localhost:4222"}),
+			AuthToken:        getEnv("NATS_AUTH_TOKEN", ""),
+			SubjectEvents:    getEnv("NATS_SUBJECT_EVENTS", "vihi.interaction.engagement.events.v1"),
+			UserEventSubject: getEnv("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
+			WriteTimeout:     getEnvDuration("NATS_PUBLISH_TIMEOUT", 10*time.Second),
+			RequiredAcks:     getEnvInt("NATS_REQUIRED_ACKS", -1),
 		},
 		Service: ServiceConfig{
 			MaxCommentLength:    getEnvInt("MAX_COMMENT_LENGTH", 1000),

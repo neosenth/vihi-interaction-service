@@ -18,4 +18,3 @@ func TestMain(m *testing.M) {
 	_ = db.Close()
 	os.Exit(m.Run())
 }
-

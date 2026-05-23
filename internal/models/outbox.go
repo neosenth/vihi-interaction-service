@@ -14,13 +14,13 @@ const (
 )
 
 type InteractionEventLog struct {
-	ID          uuid.UUID `db:"id"`
-	EventType   string    `db:"event_type"`
-	ContentID   uuid.UUID `db:"content_id"`
+	ID          uuid.UUID  `db:"id"`
+	EventType   string     `db:"event_type"`
+	ContentID   uuid.UUID  `db:"content_id"`
 	UserID      *uuid.UUID `db:"user_id"`
 	AggregateID *uuid.UUID `db:"aggregate_id"`
-	Payload     JSONMap   `db:"payload"`
-	CreatedAt   time.Time `db:"created_at"`
+	Payload     JSONMap    `db:"payload"`
+	CreatedAt   time.Time  `db:"created_at"`
 }
 
 type InteractionOutboxEvent struct {

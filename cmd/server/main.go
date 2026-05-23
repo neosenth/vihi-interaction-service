@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
+	"vihi-interaction-service/internal/accountdeletion"
 	"vihi-interaction-service/internal/client"
 	"vihi-interaction-service/internal/config"
 	"vihi-interaction-service/internal/handler"
@@ -149,6 +150,15 @@ func main() {
 	outboxDispatcher := service.NewInteractionOutboxDispatcher(outboxRepo, natsPublisher)
 	outboxDispatcher.Start()
 	defer outboxDispatcher.Stop()
+	appCtx, appCancel := context.WithCancel(context.Background())
+	defer appCancel()
+	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.UserEventSubject)
+	if err := deletionWorker.Start(appCtx); err != nil {
+		logger.Warn("Account deletion worker disabled", "error", err)
+	} else {
+		defer deletionWorker.Stop()
+		logger.Info("Account deletion worker started")
+	}
 
 	// User client for resolving likers and comment authors (GetContentLikes,
 	// Comment.User).

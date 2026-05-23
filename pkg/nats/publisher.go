@@ -14,11 +14,11 @@ import (
 
 // PublisherConfig holds NATS publisher configuration
 type PublisherConfig struct {
-	Servers      []string
-	AuthToken    string
-	SubjectEvents  string
-	WriteTimeout time.Duration
-	RequiredAcks int
+	Servers       []string
+	AuthToken     string
+	SubjectEvents string
+	WriteTimeout  time.Duration
+	RequiredAcks  int
 }
 
 // Publisher handles NATS message publishing
@@ -154,16 +154,16 @@ type BookmarkEvent struct {
 // ViewEvent represents a view event
 type ViewEvent struct {
 	BaseEvent
-	ViewID          string  `json:"view_id"`
-	SessionID       string  `json:"session_id"`
-	Source          string  `json:"source,omitempty"`
-	ReferrerContentID string `json:"referrer_content_id,omitempty"`
-	WatchTimeMs     int32   `json:"watch_time_ms"`
-	WatchPercentage float32 `json:"watch_percentage"`
-	ReplayCount     int32   `json:"replay_count"`
-	LoopCount       int32   `json:"loop_count"`
-	ExitReason      string  `json:"exit_reason,omitempty"`
-	IsNewView       bool    `json:"is_new_view"`
+	ViewID            string  `json:"view_id"`
+	SessionID         string  `json:"session_id"`
+	Source            string  `json:"source,omitempty"`
+	ReferrerContentID string  `json:"referrer_content_id,omitempty"`
+	WatchTimeMs       int32   `json:"watch_time_ms"`
+	WatchPercentage   float32 `json:"watch_percentage"`
+	ReplayCount       int32   `json:"replay_count"`
+	LoopCount         int32   `json:"loop_count"`
+	ExitReason        string  `json:"exit_reason,omitempty"`
+	IsNewView         bool    `json:"is_new_view"`
 }
 
 // BehavioralEvent represents a behavioral tracking event
