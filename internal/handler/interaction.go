@@ -1226,6 +1226,8 @@ func contentReportReasonToString(r interactionv1.ContentReportReason) string {
 		return "privacy_violation"
 	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_OTHER:
 		return "other"
+	case interactionv1.ContentReportReason_CONTENT_REPORT_REASON_REVIEW_EXTORTION:
+		return "review_extortion"
 	default:
 		return ""
 	}
