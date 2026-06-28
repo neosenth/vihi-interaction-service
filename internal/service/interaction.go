@@ -80,6 +80,7 @@ type InteractionService struct {
 	reportRepo   *repository.ReportRepository
 	statsRepo    *repository.StatsRepository
 	flagsRepo    *repository.InteractionFlagsRepository
+	funnelRepo   *repository.FunnelRepository
 }
 
 // NewInteractionService creates a new interaction service
@@ -116,6 +117,10 @@ func NewInteractionService(
 		reportRepo:    reportRepo,
 		statsRepo:     statsRepo,
 		flagsRepo:     flagsRepo,
+		// Built from db here rather than threaded through the constructor: the
+		// funnel repo has no dependencies beyond the pool, so wiring it inline
+		// keeps main.go and every caller of NewInteractionService unchanged.
+		funnelRepo: repository.NewFunnelRepository(db),
 	}
 }
 

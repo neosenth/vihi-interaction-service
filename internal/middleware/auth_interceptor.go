@@ -94,6 +94,8 @@ var PublicEndpoints = map[string]bool{
 	"/interaction.v1.InteractionService/GetCommentReplies":         true,
 	"/interaction.v1.InteractionService/GetContentShares":          true,
 	"/interaction.v1.InteractionService/GetContentEngagementStats": true,
+	// Guest funnel telemetry: anonymous, device-keyed, no account required.
+	"/interaction.v1.InteractionService/TrackFunnelEvent": true,
 }
 
 // IsPublicEndpoint checks if an endpoint is public

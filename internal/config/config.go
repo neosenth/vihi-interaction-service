@@ -168,6 +168,7 @@ func Load() (*Config, error) {
 		"/interaction.v1.InternalInteractionService/GetUserEngagementProfile":         true, // ML/personalization
 		"/interaction.v1.InternalInteractionService/BatchGetContentInteractionStates": true, // Performance optimization
 		"/interaction.v1.InternalInteractionService/GetUserBookmarks":                 true, // feed-service GetBookmarkFeed
+		"/interaction.v1.InternalInteractionService/GetGuestFunnel":                   true, // admin-service guest-funnel report
 		// NOTE: GetUserLikes and GetUserBookmarks (public) are client-facing (accessible via gateway with auth)
 	}
 
