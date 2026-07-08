@@ -13,9 +13,9 @@ import (
 	"vihi-interaction-service/internal/service"
 	"vihi-interaction-service/pkg/errutil"
 
-	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
-	interactionv1 "git.xsenth.com/neosenth/vihi-gen-go/interaction/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
+	commonv1 "github.com/neosenth/vihi-gen-go/common/v1"
+	interactionv1 "github.com/neosenth/vihi-gen-go/interaction/v1"
+	"github.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
 )
 
 // InteractionServiceHandler implements the InteractionService RPC handlers

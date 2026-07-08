@@ -5,13 +5,13 @@ go 1.25.1
 require (
 	connectrpc.com/connect v1.20.0
 	connectrpc.com/grpcreflect v1.3.0
-	git.xsenth.com/neosenth/vihi-gen-go v0.0.209
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/google/uuid v1.6.0
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/joho/godotenv v1.5.1
 	github.com/lib/pq v1.10.9
 	github.com/nats-io/nats.go v1.49.0
+	github.com/neosenth/vihi-gen-go v0.0.214
 	github.com/redis/go-redis/v9 v9.7.0
 	github.com/stretchr/testify v1.8.0
 	golang.org/x/net v0.48.0

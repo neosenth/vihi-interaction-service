@@ -30,7 +30,7 @@ import (
 	"vihi-interaction-service/internal/service"
 	natspkg "vihi-interaction-service/pkg/nats"
 
-	"git.xsenth.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
+	"github.com/neosenth/vihi-gen-go/interaction/v1/interactionv1connect"
 )
 
 func main() {

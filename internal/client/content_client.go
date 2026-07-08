@@ -9,8 +9,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
+	contentv1 "github.com/neosenth/vihi-gen-go/content/v1"
+	"github.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
 )
 
 // ContentClient calls InternalContentService for canonical content metadata.
