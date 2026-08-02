@@ -1,8 +1,8 @@
--- Guest-funnel analytics: anonymous pre-signup funnel events (hypertable) plus
--- the device->account stitch written at signup for conversion attribution.
+-- Guest-funnel analytics: anonymous pre-signup funnel events plus the
+-- device->account stitch written at signup for conversion attribution.
 
--- guest_funnel_events is a TimescaleDB hypertable (mirrors content_events):
--- partitioned on server_timestamp, PK must include the partition column.
+-- guest_funnel_events is a plain Postgres table (mirrors content_events):
+-- append-only, time-ordered on server_timestamp, PK is (id, server_timestamp).
 CREATE TABLE IF NOT EXISTS guest_funnel_events (
     id UUID DEFAULT gen_random_uuid(),
     device_id TEXT NOT NULL,            -- client install id (non-authoritative)
@@ -14,13 +14,10 @@ CREATE TABLE IF NOT EXISTS guest_funnel_events (
     PRIMARY KEY (id, server_timestamp)
 );
 
-SELECT create_hypertable(
-    'guest_funnel_events',
-    'server_timestamp',
-    chunk_time_interval => INTERVAL '7 days',
-    if_not_exists => TRUE
-);
-
+-- Standalone time index: carries the [from, to) window scans in
+-- FunnelRepository.GetGuestFunnel.
+CREATE INDEX IF NOT EXISTS idx_guest_funnel_events_server_timestamp
+    ON guest_funnel_events(server_timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_guest_funnel_events_device
     ON guest_funnel_events(device_id, server_timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_guest_funnel_events_name

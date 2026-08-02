@@ -11,7 +11,7 @@ import (
 )
 
 // FunnelRepository handles guest-funnel analytics persistence: the anonymous
-// guest_funnel_events hypertable and the device_account_links stitch table.
+// guest_funnel_events table and the device_account_links stitch table.
 type FunnelRepository struct {
 	db *sqlx.DB
 }

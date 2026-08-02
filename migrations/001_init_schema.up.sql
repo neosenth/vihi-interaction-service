@@ -21,13 +21,6 @@ BEGIN
     END IF;
 END $$;
 
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb') THEN
-        RAISE EXCEPTION 'timescaledb extension is required before running interaction init schema';
-    END IF;
-END $$;
-
 CREATE TABLE IF NOT EXISTS content_likes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL,
@@ -208,14 +201,10 @@ CREATE TABLE IF NOT EXISTS content_events (
     PRIMARY KEY (id, server_timestamp)
 );
 
-SELECT create_hypertable(
-    'content_events',
-    'server_timestamp',
-    chunk_time_interval => INTERVAL '7 days',
-    if_not_exists => TRUE
-);
-
 -- Indexes for video events
+-- Standalone time index: carries time-range scans and ORDER BY server_timestamp
+-- DESC on this plain Postgres table.
+CREATE INDEX idx_content_events_server_timestamp ON content_events(server_timestamp DESC);
 CREATE INDEX idx_content_events_content_id ON content_events(content_id, server_timestamp DESC);
 CREATE INDEX idx_content_events_user_id ON content_events(user_id, server_timestamp DESC) WHERE user_id IS NOT NULL;
 CREATE INDEX idx_content_events_session ON content_events(session_id, server_timestamp DESC);
