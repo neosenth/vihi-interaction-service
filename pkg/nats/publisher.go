@@ -37,11 +37,12 @@ func NewPublisher(config PublisherConfig) (*Publisher, error) {
 	if strings.TrimSpace(natsServers) == "" {
 		return nil, fmt.Errorf("NATS server URL is empty")
 	}
-	if strings.TrimSpace(config.AuthToken) == "" {
-		return nil, fmt.Errorf("NATS auth token is empty")
-	}
 
-	nc, err := nats.Connect(natsServers, nats.Token(config.AuthToken), nats.Name("vihi-interaction-service-publisher"))
+	natsOpts := []nats.Option{nats.Name("vihi-interaction-service-publisher")}
+	if token := strings.TrimSpace(config.AuthToken); token != "" {
+		natsOpts = append(natsOpts, nats.Token(token))
+	}
+	nc, err := nats.Connect(natsServers, natsOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to NATS: %w", err)
 	}

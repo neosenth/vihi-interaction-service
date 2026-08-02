@@ -197,9 +197,6 @@ func (c *Config) validate() error {
 	if len(c.NATS.Servers) == 0 {
 		return fmt.Errorf("NATS_SERVERS is required")
 	}
-	if c.NATS.AuthToken == "" {
-		return fmt.Errorf("NATS_AUTH_TOKEN is required")
-	}
 	if c.NATS.SubjectEvents == "" {
 		return fmt.Errorf("NATS_SUBJECT_EVENTS is required")
 	}
