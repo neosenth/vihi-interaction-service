@@ -21,7 +21,13 @@ import (
 const (
 	interactionOutboxBatchSize     = 50
 	interactionOutboxLeaseDuration = 30 * time.Second
-	interactionOutboxPollInterval  = 250 * time.Millisecond
+	// Adaptive polling. 250ms is right when events are flowing, and ruinous
+	// when they are not: on a scale-to-zero deployment a 4-per-second query
+	// keeps the managed Postgres awake permanently, which is billed by the
+	// hour. So back off toward maxPollInterval while the table is empty and
+	// snap back to the base interval the moment there is work.
+	interactionOutboxPollInterval    = 250 * time.Millisecond
+	interactionOutboxMaxPollInterval = 10 * time.Minute
 	interactionOutboxMinRetryDelay = 2 * time.Second
 	interactionOutboxMaxRetryDelay = 5 * time.Minute
 	interactionOutboxMaxAttempts   = 25
@@ -145,33 +151,47 @@ func (d *InteractionOutboxDispatcher) Stop() {
 }
 
 func (d *InteractionOutboxDispatcher) loop() {
-	ticker := time.NewTicker(interactionOutboxPollInterval)
-	defer ticker.Stop()
+	// A timer, not a ticker: the interval changes between iterations.
+	delay := interactionOutboxPollInterval
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
 	for {
 		select {
 		case <-d.stopCh:
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			if err := d.dispatchOnce(ctx); err != nil {
+			dispatched, err := d.dispatchOnce(ctx)
+			cancel()
+			if err != nil {
 				slog.Warn("interaction outbox dispatch failed", "error", err)
 			}
-			cancel()
+			if dispatched > 0 {
+				delay = interactionOutboxPollInterval
+			} else if delay < interactionOutboxMaxPollInterval {
+				delay *= 2
+				if delay > interactionOutboxMaxPollInterval {
+					delay = interactionOutboxMaxPollInterval
+				}
+			}
+			timer.Reset(delay)
 		}
 	}
 }
 
-func (d *InteractionOutboxDispatcher) dispatchOnce(ctx context.Context) error {
+// dispatchOnce returns how many rows it leased so the caller can decide whether
+// to keep polling fast or back off.
+func (d *InteractionOutboxDispatcher) dispatchOnce(ctx context.Context) (int, error) {
 	rows, err := d.repo.LeasePending(ctx, d.workerID, interactionOutboxBatchSize, interactionOutboxLeaseDuration)
 	if err != nil || len(rows) == 0 {
-		return err
+		return 0, err
 	}
 	for _, row := range rows {
 		if err := d.dispatchRow(ctx, row); err != nil {
 			slog.Warn("interaction outbox row dispatch failed", "outbox_id", row.ID, "error", err)
 		}
 	}
-	return nil
+	return len(rows), nil
 }
 
 func (d *InteractionOutboxDispatcher) dispatchRow(ctx context.Context, row *models.InteractionOutboxEvent) error {
