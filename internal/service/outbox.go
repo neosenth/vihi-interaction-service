@@ -169,7 +169,11 @@ func (d *InteractionOutboxDispatcher) loop() {
 			if dispatched > 0 {
 				delay = interactionOutboxPollInterval
 			} else if delay < interactionOutboxMaxPollInterval {
-				delay *= 2
+				// x4, not x2: doubling from 250ms needs ~17 min of polling to reach
+				// the ceiling, and a Cloud Run instance only lives ~15 min after the
+				// last request -- the loop would die still polling and never let the
+				// database suspend. x4 is quiet inside 6 min.
+				delay *= 4
 				if delay > interactionOutboxMaxPollInterval {
 					delay = interactionOutboxMaxPollInterval
 				}
