@@ -27,10 +27,10 @@ const (
 	// hour. So back off toward maxPollInterval while the table is empty and
 	// snap back to the base interval the moment there is work.
 	interactionOutboxPollInterval    = 250 * time.Millisecond
-	interactionOutboxMaxPollInterval = 10 * time.Minute
-	interactionOutboxMinRetryDelay = 2 * time.Second
-	interactionOutboxMaxRetryDelay = 5 * time.Minute
-	interactionOutboxMaxAttempts   = 25
+	interactionOutboxMaxPollInterval = 60 * time.Minute
+	interactionOutboxMinRetryDelay   = 2 * time.Second
+	interactionOutboxMaxRetryDelay   = 5 * time.Minute
+	interactionOutboxMaxAttempts     = 25
 )
 
 type interactionCloudEventEnvelope struct {
@@ -114,7 +114,27 @@ func (s *InteractionService) enqueueOutboxEventTx(
 	}); err != nil {
 		return "", err
 	}
+	nudgeOutboxDispatcher()
 	return created.ID.String(), nil
+}
+
+// outboxNudge lets the write path tell the dispatcher that work exists, so the
+// dispatcher can sleep for a long time without costing latency.
+//
+// The signal means "go back to fast polling", NOT "poll right now". Rows are
+// enqueued inside a transaction and this fires before the commit, so an
+// immediate read could miss them. Resetting to the base interval instead means
+// the next poll is ~250ms away and the ramp is 250ms -> 1s -> 4s, which picks
+// up the committed row without caring exactly when the commit landed.
+//
+// Buffered depth 1: a pending signal already says everything a second one would.
+var outboxNudge = make(chan struct{}, 1)
+
+func nudgeOutboxDispatcher() {
+	select {
+	case outboxNudge <- struct{}{}:
+	default:
+	}
 }
 
 type InteractionOutboxDispatcher struct {
@@ -159,6 +179,17 @@ func (d *InteractionOutboxDispatcher) loop() {
 		select {
 		case <-d.stopCh:
 			return
+		case <-outboxNudge:
+			// Something was just written. Drop back to the base interval; the
+			// row will be visible by the time the next poll fires.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			delay = interactionOutboxPollInterval
+			timer.Reset(delay)
 		case <-timer.C:
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			dispatched, err := d.dispatchOnce(ctx)
