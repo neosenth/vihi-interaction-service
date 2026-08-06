@@ -258,7 +258,13 @@ func main() {
 }
 
 func initDatabase(cfg *config.Config) (*sqlx.DB, error) {
-	db, err := sqlx.Connect("postgres", cfg.GetDatabaseURL())
+	// Open, not Connect: sqlx.Connect dials immediately, and on scale-to-zero that
+	// means every bot that cold-starts the container wakes Postgres before anyone
+	// has asked for data. database/sql pools lazily, so the first real query
+	// dials. Connectivity is still proven before traffic shifts -- the
+	// vihi-migrate job runs against this same database on every deploy.
+	// See LAZY_DB_PLAN.md.
+	db, err := sqlx.Open("postgres", cfg.GetDatabaseURL())
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
@@ -267,14 +273,6 @@ func initDatabase(cfg *config.Config) (*sqlx.DB, error) {
 	db.SetMaxOpenConns(cfg.Database.MaxOpenConns)
 	db.SetMaxIdleConns(cfg.Database.MaxIdleConns)
 	db.SetConnMaxLifetime(cfg.Database.ConnMaxLifetime)
-
-	// Verify connection
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := db.PingContext(ctx); err != nil {
-		return nil, fmt.Errorf("failed to ping database: %w", err)
-	}
 
 	return db, nil
 }

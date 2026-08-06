@@ -171,8 +171,20 @@ func (d *InteractionOutboxDispatcher) Stop() {
 }
 
 func (d *InteractionOutboxDispatcher) loop() {
-	// A timer, not a ticker: the interval changes between iterations.
-	delay := interactionOutboxPollInterval
+	// Start ASLEEP, not at the base interval.
+	//
+	// The old code polled ~250ms after boot, so every bot that cold-started the
+	// container issued a query and woke Postgres before any user had asked for
+	// anything. Nothing can be in the outbox that this process has not been
+	// told about: rows are written by the in-process write path, which nudges.
+	// So the first poll waits for a nudge, and this initial delay is really a
+	// safety net that a ~15-minute container never reaches.
+	//
+	// Rows orphaned by a container that died between commit and dispatch drain
+	// on the next write instead of the next boot -- a write is the only thing
+	// that can create them, and it resets the loop to the base interval, which
+	// then claims the backlog too. See LAZY_DB_PLAN.md.
+	delay := interactionOutboxMaxPollInterval
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	for {
